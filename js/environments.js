@@ -283,7 +283,7 @@ export function buildTrack(id,q,tier=2){
     }
    }
   }
-  if(i%207===79||i===N-2){
+  if(i%207===79||i===0){
    for(const s of [-1,1])local('box',0x333c48,s*7.96,3.6,[.41,7.6,.52]);
    local('box',0x152330,0,7.31,[16.4,1.56,.65]);
    local('sign',0xffffff,0,7.32,[7,1.44,.71]);
@@ -295,7 +295,7 @@ export function buildTrack(id,q,tier=2){
   inst('glow',0x15eeff,r.at(s*.99,.074),[2.27,.065,.47],Math.atan2(r.f.x,r.f.z)+s*.42,-Math.asin(r.f.y),-r.bank)
  }
  for(let i=-7;i<7;i++)for(let j=0;j<2;j++){
-  const r=frame(length-3+j);
+  const r=frame(j-.5);
   inst('box',(i+j)%2?0xffffff:0x121522,r.at(i+.5,.05),[1,.04,1],Math.atan2(r.f.x,r.f.z),-Math.asin(r.f.y),-r.bank)
  }
  for(const [key,list] of batches){
@@ -340,7 +340,7 @@ export function buildTrack(id,q,tier=2){
   clock.value=(clock.value+dt)%4096;
   dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
  }
- return {scene,frame,length,update,night}
+ return {scene,frame,length,update,night,samples}
 }
 export function dispose(root){
  const resources=new Set();

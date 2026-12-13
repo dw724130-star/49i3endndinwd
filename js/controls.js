@@ -18,24 +18,29 @@ export function controls(pause,camera){
  });
  addEventListener('keyup',e=>keys.delete(e.code));
  for(const b of document.querySelectorAll('[data-key]')){
-  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touches.set(e.pointerId,b.dataset.key);b.classList.add('on')};
-  b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>{touches.delete(e.pointerId);b.classList.remove('on')}
+  b.onpointerdown=e=>{
+   e.preventDefault();b.setPointerCapture(e.pointerId);
+   touches.set(e.pointerId,b.dataset.key);b.classList.add('on')
+  };
+  b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>{touches.delete(e.pointerId);
+   if(![...touches.values()].includes(b.dataset.key))b.classList.remove('on')}
  }
  function rotate(e){
   if(pointer!==e.pointerId)return;
   const rect=wheel.getBoundingClientRect(),x=e.clientX-rect.x-rect.width/2,y=e.clientY-rect.y-rect.height/2;
   turn=Math.max(-1,Math.min(1,Math.atan2(x,-y)/1.6));wheel.style.transform='rotate('+turn*90+'deg)'
  }
- wheel.onpointerdown=e=>{pointer=e.pointerId;wheel.setPointerCapture(pointer);rotate(e)};
+ wheel.onpointerdown=e=>{if(pointer!==undefined)return;e.preventDefault();pointer=e.pointerId;wheel.setPointerCapture(pointer);rotate(e)};
  wheel.onpointermove=rotate;
  function center(){turn=0;pointer=undefined;wheel.style.transform=''}
- wheel.onpointerup=wheel.onpointercancel=wheel.onlostpointercapture=center;
+ wheel.onpointerup=wheel.onpointercancel=wheel.onlostpointercapture=e=>{if(e.pointerId===pointer)center()};
  addEventListener('deviceorientation',e=>{
   const a=screen.orientation?.angle??window.orientation??0;
   angle=Math.max(-1,Math.min(1,(a===90?-e.beta:a===-90||a===270?e.beta:e.gamma)/26))
  });
  function clear(){keys.clear();touches.clear();center();document.querySelectorAll('.on').forEach(b=>b.classList.remove('on'))}
  addEventListener('blur',clear);
+ document.addEventListener('visibilitychange',clear);
  return {clear,read(){
   const set=new Set([...touches.values(),...[...keys].map(k=>map[k])]);
   return {gas:set.has('gas'),brake:set.has('brake'),drift:set.has('drift'),boost:set.has('boost'),steer:Number(set.has('right'))-Number(set.has('left'))||(data.scheme===1?turn:data.scheme===2?angle:0)}

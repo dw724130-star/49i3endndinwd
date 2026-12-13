@@ -1,11 +1,12 @@
 export const catalog={
- body:[['Sport Coupe',0],['Off-Road Buggy',450],['Muscle Interceptor',800]],
+ body:[['GT Coupe',0],['Baja Rally',450],['Muscle Interceptor',800],['Apex Supercar',1050]],
  paint:[['Solar Orange',0],['Matte Forest Green',120],['Metallic Crimson',200],['Carbon Fiber',300],['Gold Chrome',500],['Neon Cyber',350],['Rally Stripes',250]],
  nitro:[['Classic Orange',0],['Cobalt Blue',90],['Hyper Purple',120],['Emerald',160],['Rainbow',400]],
+ underglow:[['Cyber Cyan',0],['Crimson Red',100],['Hyper Purple',150],['Emerald Green',180],['Solar Gold',220],['Prismatic RGB',450]],
  smoke:[['White',0],['Pink',80],['Turquoise',110],['Violet',150]]
 };
 const key='ridge-rush-1';
-export const data={coins:0,owned:[],best:{},body:0,paint:0,nitro:0,smoke:0,version:2,shader:2,quality:1,scheme:0,camera:0,units:0,music:45,sfx:65,mute:false,difficulty:2,mode:0,track:0};
+export const data={coins:0,owned:[],best:{},body:0,paint:0,nitro:0,smoke:0,underglow:0,version:2,shader:2,quality:1,scheme:0,camera:0,units:0,music:45,sfx:65,mute:false,difficulty:2,mode:0,track:0};
 try{
  const d=JSON.parse(localStorage.getItem(key));
  if(d){
