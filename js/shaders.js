@@ -161,11 +161,11 @@ function neonSky(clock){
     gl_FragColor=vec4(c,1.);`+output
  })
 }
-export function skyMaterial(top,bottom,sun,night,clock){
+export function skyMaterial(top,bottom,sun,night,clock,wet=false){
  if(night)return neonSky(clock);
  return new T.ShaderMaterial({
   depthWrite:false,side:T.BackSide,
-  uniforms:{topColor:{value:top},horizon:{value:bottom},sunDir:{value:sun},t:clock,power:{value:night?.08:1}},
+  uniforms:{topColor:{value:top},horizon:{value:bottom},sunDir:{value:sun},t:clock,power:{value:wet?0:1}},
   vertexShader:precision+`varying highp vec3 ray;
    void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader:precision+`varying highp vec3 ray;uniform vec3 topColor,horizon,sunDir;uniform float t,power;

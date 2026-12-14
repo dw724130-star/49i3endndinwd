@@ -1,6 +1,6 @@
-import {populate} from './worldLife.js?v=6';
+import {populate} from './worldLife.js?v=9';
 import * as T from 'three';
-import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=6';
+import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=9';
 export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon'];
 export const pads=[.09,.28,.49,.68,.86];
 export const halfWidth=17.5;
@@ -44,25 +44,72 @@ function frond(){
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setIndex(ix);g.computeVertexNormals();return g
 }
+// Survey coordinates in the horizontal plane. The first waypoint is the grid.
+const plans=[
+ // Ridge climb, opposing switchbacks, summit, long valley descent.
+ [[560,0],[560,240],[410,420],[190,440],[120,330],[240,250],[338,168],
+ [259,73],[90,112],[-120,364],[-320,438],[-536,270],[-540,64],[-424,-18],
+ [-290,57],[-196,30],[-178,-83],[-414,-209],[-485,-393],[-267,-560],
+ [-61,-488],[83,-270],[253,-292],[370,-505],[539,-400],[560,-210]],
+ // An asymmetric headland and a long oceanfront boulevard.
+ [[455,0],[455,300],[402,505],[240,635],[-45,643],[-208,494],[-245,290],
+ [-353,120],[-486,-98],[-464,-320],[-310,-475],[-78,-498],[154,-625],
+ [344,-583],[455,-385],[455,-184]],
+ // Rectangular blocks broken by a double chicane and the expressway.
+ [[540,0],[540,380],[236,380],[236,574],[-272,574],[-272,345],[-546,345],
+ [-546,98],[-308,98],[-308,-83],[-566,-83],[-566,-345],[-330,-547],
+ [-30,-555],[120,-433],[120,-206],[306,-206],[306,-369],[540,-369]],
+ // Mesa perimeter, high-speed return hairpin and a pair of long bends.
+ [[740,0],[732,268],[552,471],[200,503],[-64,387],[-357,560],[-664,493],
+ [-776,210],[-608,5],[-275,12],[-111,-100],[-206,-257],[-506,-233],
+ [-678,-390],[-485,-630],[-120,-598],[141,-411],[389,-530],[643,-435],[737,-226]]
+];
+function layout(id){
+ const plan=plans[id],nodes=[],n=plan.length;
+ for(let i=0;i<n;i++){
+  const [x,z]=plan[i];
+  if(id!==2||!i){nodes.push(new V(x,0,z));continue}
+  const [ax,az]=plan[i-1],[bx,bz]=plan[(i+1)%n];
+  const corner=new V(x,0,z),a=new V(ax,0,az),b=new V(bx,0,bz);
+  const radius=Math.min(i>=11&&i<=14?126:84,.42*corner.distanceTo(a),.42*corner.distanceTo(b));
+  const entry=a.sub(corner).setLength(radius).add(corner);
+  const exit=b.sub(corner).setLength(radius).add(corner);
+  for(let j=0;j<=4;j++){
+   const u=j/4;
+   nodes.push(entry.clone().multiplyScalar((1-u)**2).addScaledVector(corner,2*u*(1-u)).addScaledVector(exit,u*u))
+  }
+ }
+ return nodes
+}
+function elevation(id,u){
+ const a=u*TAU;
+ if(id===0)return 64*Math.sin(2*a)+18*Math.sin(5*a)+10*Math.sin(9*a);
+ if(id===1)return 6+3*Math.sin(2*a)+2*Math.cos(4*a);
+ if(id===2)return 4*Math.sin(3*a)+24*T.MathUtils.smootherstep(u,.49,.59)*(1-T.MathUtils.smootherstep(u,.7,.81));
+ let y=26*Math.sin(2*a)+14*Math.cos(5*a)+6*Math.sin(10*a);
+ for(const crest of [.118,.435,.771,.906])y+=8*Math.exp(-(((u-crest)/.008)**2));
+ return y
+}
 export function buildTrack(id,q,tier=2){
  const scene=new T.Scene(),forest=id===0,beach=id===1,night=id===2,desert=id===3;
  scene.userData.eye=new V();
  const clock={value:0},[blue,glow,haze,sunlight,soil]=palettes[id];
  let seed=844+id;
  const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
- const nodes=Array.from({length:64},(_,i)=>{
-  const a=i*TAU/64;
-  // Vary the radius and vertical rhythm independently on each course.
-  const r=[268+49*Math.sin(3*a)+23*Math.cos(6*a)+13*Math.sin(8*a),
-   225+15*Math.sin(4*a)+8*Math.cos(7*a),
-   260+33*Math.cos(4*a)+17*Math.sin(8*a),
-   305+52*Math.cos(3*a)+27*Math.sin(5*a)][id];
-  const hairpin=Math.exp(-(((a-[3.65,3.8,4.55,3.9][id])/(forest?.26:.175))**2));
-  const radius=2.46*(r-40*hairpin);
-  const y=[41*Math.sin(3*a)+16*Math.cos(5*a),4+2.3*Math.sin(3*a)+14*hairpin,
-   13*Math.cos(4*a)+6*Math.sin(6*a),30*Math.cos(3*a)+12*Math.sin(6*a)][id];
-  return new V(radius*Math.cos(a),y,radius*Math.sin(a))
- });
+ const nodes=layout(id);
+ const wet=forest||night;
+ const baseWidth=[14.6,16.4,19,17.5][id],bankGain=[.51,.88,.29,.69][id];
+ const span=(u,a,b)=>T.MathUtils.smootherstep(u,a-.014,a)*(1-T.MathUtils.smootherstep(u,b,b+.014));
+ function widthAt(s){
+  const u=T.MathUtils.euclideanModulo(s/length,1);
+  const blend=T.MathUtils.smootherstep(Math.min(u,1-u)*length,65,174);
+  const narrow=forest?3.6*(span(u,.127,.162)+span(u,.719,.758)):0;
+  return halfWidth+blend*(baseWidth-halfWidth-narrow)
+ }
+ function sheltered(s){
+  const u=T.MathUtils.euclideanModulo(s/length,1);
+  return forest&&((u>.205&&u<.252)||(u>.61&&u<.668))
+ }
  const curve=new T.CatmullRomCurve3(nodes,true);curve.arcLengthDivisions=8192;
  // Keep each course at 2.5 times its original measured lap distance.
  const length=2.5*[1957.195214,1438.922026,1819.559784,2119.360532][id];
@@ -72,7 +119,8 @@ export function buildTrack(id,q,tier=2){
  const N=Math.ceil(length/1.7);
  // Blend an 85 m straight into both approaches, then restore even arc spacing.
  const guide=curve.getSpacedPoints(N);guide.pop();
- const origin=guide[0].clone(),direction=curve.getTangentAt(12/length);
+ for(let i=0;i<N;i++)guide[i].y=elevation(id,i/N);
+ const origin=guide[0].clone(),direction=guide[8].clone().sub(origin).normalize();
  for(let i=0;i<N;i++){
   const s=(i>N/2?i-N:i)*length/N;
   const distance=Math.max(0,-22-s,s-63);
@@ -96,6 +144,12 @@ export function buildTrack(id,q,tier=2){
   const a=T.MathUtils.euclideanModulo(s/length,1)*N,i=Math.floor(a);
   return T.MathUtils.lerp(curvature[i%N],curvature[(i+1)%N],a-i)
  }
+ // A negative vertical curvature unloads the suspension at a canyon crest.
+ function verticalCurve(s){
+  if(!desert)return 0;
+  const i=Math.round(T.MathUtils.euclideanModulo(s/length,1)*N);
+  return (tangent[(i+3)%N].y-tangent[(i+N-3)%N].y)*N/(6*length)
+ }
  const turns=tangent.map((f,i)=>{
   const b=tangent[(i+11)%N],a=tangent[(i+N-6)%N];return b.x*a.z-a.x*b.z
  });
@@ -112,14 +166,15 @@ export function buildTrack(id,q,tier=2){
   const {p,f,side,up}=out;
   p.copy(point(i)).lerp(point(j),t);f.copy(tangent[i]).lerp(tangent[j],t).normalize();
   out.bend=T.MathUtils.lerp(turns[i],turns[j],t);
-  out.bank=T.MathUtils.clamp(out.bend*.54,-.195,.195);
+  out.width=widthAt(s);
+  out.bank=T.MathUtils.clamp(out.bend*bankGain,-.18,.18);
   side.set(-f.z,0,f.x).normalize().applyAxisAngle(f,-out.bank);
   up.copy(side).cross(f).normalize();return out
  }
  const rows=Array.from({length:N+1},(_,i)=>frame(i*length/N));
  const sun=rows[0].f.clone().addScaledVector(rows[0].side,.36).setY(beach?.14:.47).normalize();
  scene.fog=new T.FogExp2(haze,[.0042,.004,.0047,.004][id]);
- const top=new C(blue),bottom=new C(glow);
+ const top=new C(forest?0x3e5368:blue),bottom=new C(forest?0x96abb9:glow);
  const sphere=new T.SphereGeometry(1100,48,40);
  const colors=[];
  for(let i=0;i<sphere.attributes.position.count;i++){
@@ -127,13 +182,13 @@ export function buildTrack(id,q,tier=2){
   colors.push(...bottom.clone().lerp(top,T.MathUtils.smoothstep(h,-.04,.59)).toArray())
  }
  sphere.setAttribute('color',new T.Float32BufferAttribute(colors,3));
- const dome=new T.Mesh(sphere,night||tier===4?skyMaterial(top,bottom,sun,night,clock):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
+ const dome=new T.Mesh(sphere,night||tier===4?skyMaterial(top,bottom,sun,night,clock,wet):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
  scene.add(dome);
- if(tier!==4&&!night){
+ if(tier!==4&&!wet){
   const disc=new T.Mesh(new T.SphereGeometry(beach?36:19,24,16),new T.MeshBasicMaterial({color:new C(5,3,1),fog:false}));
   disc.position.copy(sun).multiplyScalar(900);dome.add(disc)
  }
- const light=new T.DirectionalLight(sunlight,night?1.1:2.85);
+ const light=new T.DirectionalLight(sunlight,night?1.1:forest?1.65:2.85);
  light.castShadow=true;
  Object.assign(light.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:135});
  light.shadow.mapSize.setScalar([512,1024,2048][q]);light.shadow.normalBias=.028;
@@ -167,7 +222,7 @@ export function buildTrack(id,q,tier=2){
   // Match foam distance to the beach edge along the entire spline.
   const pos=[],uv=[],idx=[],rings=26;
   for(let i=0;i<=N;i++){
-   const r=rows[i],edge=r.at(-43.1),dir=new V(edge.x,0,edge.z).normalize();
+   const r=rows[i],edge=r.at(-r.width-25.6),dir=new V(edge.x,0,edge.z).normalize();
    for(let j=0;j<=rings;j++){
     const depth=j<20?j*2.9-10:48+(j-20)**2*21;
     const p=edge.clone().addScaledVector(dir,depth);
@@ -192,12 +247,13 @@ export function buildTrack(id,q,tier=2){
   return {bumpMap:map,roughnessMap:map,bumpScale:.016}
  }
  const asphalt=grain(.26,239,99),marking=grain(.76,249,68),curb=grain(.51,214,139);
- const bridge=i=>desert&&i/N>.311&&i/N<.386;
+ const bridge=i=>desert&&i/N>.311&&i/N<.386||forest&&rows[i].width<11.1;
  const ribbons=new Map();
  // Vertex pairs follow the bank at both edges, including lane markings.
  function strip(x1,x2,h1,h2,color,show=()=>true,props={}){
-  const terrain=Math.abs(x1)>=7&&x1!==x2,edge=Math.abs(x1)>5;
-  if(edge){x1+=Math.sign(x1)*(halfWidth-7);x2+=Math.sign(x2)*(halfWidth-7)}
+  const terrain=!props.avenue&&Math.abs(x1)>=7&&x1!==x2,edge=!props.avenue&&Math.abs(x1)>5;
+  if(props.avenue)props={};
+
   if(x2<x1){[x1,x2]=[x2,x1];[h1,h2]=[h2,h1]}
   if(!terrain&&x1!==x2&&h1>0)props={...(h1===.035?curb:marking),...props};
   const key=props.bumpMap||props.emissive||'terrain';
@@ -205,22 +261,24 @@ export function buildTrack(id,q,tier=2){
   const {pos,idx,uv,colors}=ribbons.get(key),start=pos.length/3,tint=new C(color);
   rows.forEach((r,i)=>{
    for(const [x,h] of [[x1,h1],[x2,h2]]){
-    const p=r.at(x,typeof h==='function'?h(i):h);
-    if(Math.abs(x)>20.5){
-     if(beach&&x<0)p.y=Math.abs(x)>33.5?-2.65:-.36;
+    const lane=edge?x+Math.sign(x)*(r.width-7):x;
+    const p=r.at(lane,typeof h==='function'?h(i):h);
+    if(Math.abs(x)>10){
+     if(beach&&x<0)p.y=Math.abs(x)>23?-2.65:-.36;
      else p.y=r.p.y+(typeof h==='function'?h(i):h)
     }
-    pos.push(p.x,p.y,p.z);uv.push(x,i*length/N);colors.push(tint.r,tint.g,tint.b)
+    pos.push(p.x,p.y,p.z);uv.push(lane,i*length/N);colors.push(tint.r,tint.g,tint.b)
    }
    const k=start+i*2;if(i<N&&show(i)&&!(terrain&&bridge(i)))idx.push(k,k+1,k+2,k+1,k+3,k+2)
   });
 
  }
- strip(-7,7,0,0,night?0x272940:0x464955,undefined,{...asphalt,roughness:night?.28:.74,metalness:night?.48:.08});
+ strip(-7,7,0,0,[0x394653,0x72717a,0x202638,0x654f44][id],undefined,{...asphalt,roughness:[.37,.81,.24,.91][id],metalness:wet?.36:.045});
 
  for(const sign of [-1,1]){
   strip(sign*6.12,sign*6.24,.026,.026,0xfffcea);
   strip(sign*(night?2.22:.065),sign*(night?2.36:.16),.023,.023,night?0xf9ffff:0xffc547,i=>i%6<3);
+  if(night)for(const x of [7.7,13.2])strip(sign*x,sign*(x+.15),.025,.025,0xd6fcff,i=>i%8<4,{avenue:true});
   strip(sign*7,sign*9,0,-.13,night?0x39364b:soil);
   strip(sign*9,sign*19,-.13,forest?i=>2*Math.sin(i*.05):-.3,soil);
   strip(sign*19,sign*38,forest?i=>2*Math.sin(i*.05):-.3,beach&&sign>0?3:-3,soil);
@@ -278,18 +336,27 @@ export function buildTrack(id,q,tier=2){
  }
  for(let i=0;i<N;i++){
   const row=rows[i],u=i/N,yaw=Math.atan2(row.f.x,row.f.z),slope=-Math.asin(row.f.y);
-  const roadside=(x,h)=>row.at(x+Math.sign(x)*10.5,h);
+  const roadside=(x,h)=>row.at(x+Math.sign(x)*(row.width-7),h);
   const local=(type,color,x,h,size,turn=0)=>inst(type,color,roadside(x,h),size,yaw+turn,slope,-row.bank);
-  const tunnel=forest&&((u>.205&&u<.252)||(u>.61&&u<.668));
+  const tunnel=sheltered(u*length);
+  if(forest&&bridge(i)){
+   local('box',0x465462,0,-.73,[row.width*2+1,1.4,2.32]);
+   local('box',0x36414d,0,-56,[107,6,3.7]);
+   if(i%21===0)local('box',0x536174,0,-27,[9,55,3.1])
+  }
   for(const s of [-1,1]){
    if(i%3===0)local('box',forest?0x522f20:0x707688,s*7.39,.4,[.21,1,.23]);
    if(i%6===0)local('glow',0xff7e14,s*7.39,.88,[.18,.12,.14]);
    if(forest){
+    if(bridge(i)){
+     local('box',0x647482,s*7.49,.21,[.34,.64,2.4]);
+     continue
+    }
     if(tunnel){
      local('box',0x5c626a,s*8.7,2.85,[2,6.5,2.36]);
      local('box',0x858883,s*6.84,6.1,[3.6,1.65,2.4]);
      if(i%3!==0)local('glow',0xffde80,s*5.8,5.24,[.25,.13,1.65]);
-     if(s===1&&i%4<3)local('box',0x777d83,0,6.99,[37,1.1,2.4])
+     if(s===1&&i%4<3)local('box',0x777d83,0,6.99,[row.width*2+2,1.1,2.4])
     }else{
      if(i%4===0)inst('rock',0x747771,roadside(s*(11+rnd()*5),-.57),[1+rnd(),1+rnd()*3,1.7],yaw);
      if(s===1&&i<56)continue;
@@ -365,15 +432,15 @@ export function buildTrack(id,q,tier=2){
   }
   if(i%207===79||i===0){
    for(const s of [-1,1])local('box',0x333c48,s*7.96,3.6,[.41,7.6,.52]);
-   local('box',0x152330,0,7.31,[37.4,1.56,.65]);
+   local('box',0x152330,0,7.31,[row.width*2+2.4,1.56,.65]);
    local('sign',0xffffff,0,7.32,[10,1.44,.71]);
    for(const s of [-1,1])local('glow',0xd1ff36,s*5.81,7.31,[3.72,.25,.74])
   }
  }
  if(forest)for(let mile=1;mile*1609.344<length;mile++){
   const r=frame(mile*1609.344),yaw=Math.atan2(r.f.x,r.f.z);
-  inst('pole',0xadb5bf,r.at(18.88,1.44),[.08,3.2,.08],yaw);
-  inst('mile'+mile,0xffffff,r.at(18.88,2.83),[1.46,1.83,.14],yaw)
+  inst('pole',0xadb5bf,r.at(r.width+1.38,1.44),[.08,3.2,.08],yaw);
+  inst('mile'+mile,0xffffff,r.at(r.width+1.38,2.83),[1.46,1.83,.14],yaw)
  }
  for(const u of pads)for(let k=0;k<6;k++)for(const s of [-1,1]){
   const r=frame(length*u+k*1.6);
@@ -490,7 +557,8 @@ export function buildTrack(id,q,tier=2){
   life(p,clock.value);
   dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
  }
- return {scene,frame,bendAt,curvatureAt,length,update,night,samples,lighting:{top,bottom,sun,night}}
+ return {scene,frame,bendAt,curvatureAt,widthAt,verticalCurve,length,update,night,wet,sheltered,samples,
+  visibilitySq:6.25/scene.fog.density**2,lighting:{top,bottom,sun,night}}
 }
 export function dispose(root){
  const resources=new Set();

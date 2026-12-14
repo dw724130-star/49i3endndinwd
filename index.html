@@ -12,8 +12,8 @@
 <link rel="apple-touch-icon" sizes="167x167" href="./rush-167.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=6">
-<script type="importmap">{"imports":{"./js/storage.js":"./js/storage.js?v=6","three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+<link rel="stylesheet" href="./style.css?v=10">
+<script type="importmap">{"imports":{"./js/storage.js":"./js/storage.js?v=10","three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true"><defs><symbol id="ic-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#ffbd22" stroke="#ffed8b"/><path d="m12 5 2 4.5 5 .5-3.7 3.5 1 5-4.3-2.6-4.3 2.6 1-5L5 10l5-.5Z" stroke="#bb6900" fill="#fff39c" stroke-width="1"/></symbol><symbol id="ic-left" viewBox="0 0 24 24"><path d="m13 4-8 8 8 8m7-16-8 8 8 8" stroke-width="3"/></symbol><symbol id="ic-right" viewBox="0 0 24 24"><path d="m4 4 8 8-8 8m7-16 8 8-8 8" stroke-width="3"/></symbol><symbol id="ic-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol><symbol id="ic-resume" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol><symbol id="ic-restart" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1.3 7M4 4v6h6"/></symbol><symbol id="ic-exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></symbol><symbol id="ic-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M2 10h20m-19 3 5 1 2 7m11-8-5 1-2 7"/></symbol><symbol id="ic-gas" viewBox="0 0 24 24"><path d="M9 2h7l2 2v16l-2 2H8l-2-2V5Z"/><path d="M10 7v10m4-10v10" stroke-width="1.6"/></symbol><symbol id="ic-brake" viewBox="0 0 24 24"><circle cx="10.5" cy="12" r="8.5"/><circle cx="10.5" cy="12" r="3"/><path d="M14 5h5l3 4v6l-3 4h-5l3-7Z" fill="currentColor"/></symbol><symbol id="ic-drift" viewBox="0 0 24 24"><path d="m10 4 8-2 3 8-9 3Zm-3 8c-9 5 4 5-4 10m10-7c-5 3 5 3-1 7"/></symbol><symbol id="ic-boost" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z" fill="currentColor"/></symbol><symbol id="ic-flag" viewBox="0 0 24 24"><path d="M4 22V3c5-4 11 4 16 0v11c-5 4-11-4-16 0M9 3v10m6-8v10M4 8c5-4 11 4 16 0"/></symbol><symbol id="ic-stopwatch" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M9 2h6m-3 0v4m0 8 3-4m3-2 2-2"/></symbol><symbol id="ic-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol><symbol id="ic-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol><symbol id="ic-trophy" viewBox="0 0 24 24"><path d="M6 3h12v6a6 6 0 0 1-12 0ZM6 5H2v2q0 5 5 5m11-7h4v2q0 5-5 5m-5 3v6m-5 0h10"/></symbol></defs></svg>
@@ -31,7 +31,27 @@
 <label>Mode<select id="mode"><option>Sprint</option><option>Knockout</option></select></label>
 <label>Difficulty<select id="difficulty"><option>Beginner</option><option>Casual</option><option>Standard</option><option>Pro</option><option>Chaos</option></select></label>
 </nav>
-<section id="garage" hidden><button id="back"><svg aria-hidden="true" stroke="currentColor" viewBox="0 0 24 24"><use href="#ic-back"/></svg>Menu</button><h2>Garage</h2><div id="tabs"></div><div id="items"></div></section>
+<section id="garage" hidden aria-label="Garage">
+ <div class="garageTop">
+  <button id="back" aria-label="Back to menu"><svg><use href="#ic-back"/></svg>Garage</button>
+  <div aria-live="polite"><h2 id="modelName"></h2><span id="modelClass"></span></div>
+  <b class="cash"><svg aria-hidden="true"><use href="#ic-coin"/></svg><span id="balance"></span></b>
+ </div>
+ <div class="bench">
+  <div class="pane paintPane"><h3>Paint shop <span>Free</span></h3>
+   <div id="swatches"></div>
+   <label for="hue">Custom hue</label><input type="range" min="0" max="359" id="hue">
+  </div>
+  <div id="showcase" aria-label="Swipe to change vehicle">
+   <button id="prevCar" aria-label="Previous car"><svg viewBox="0 0 24 24"><path d="M16 3 7 12l9 9"/></svg></button>
+   <button id="nextCar" aria-label="Next car"><svg viewBox="0 0 24 24"><path d="m8 3 9 9-9 9"/></svg></button>
+  </div>
+  <div class="pane specPane"><h3>Specifications</h3><div id="ratings"></div>
+   <button id="equip" class="go"></button>
+  </div>
+ </div>
+ <div id="items" aria-label="Car selection"></div>
+</section>
 <section id="hud" hidden>
 <div id="stats">
  <div class="position"><b id="rank">12th</b><span>/ <span id="field">12</span></span></div>
@@ -63,6 +83,7 @@
 <label>Controls<select id="scheme"><option>Touch Buttons</option><option>Virtual Wheel</option><option>iPad Tilt</option></select></label>
 <label>Camera<select id="camera"><option>Chase</option><option>Hood</option><option>Far</option></select></label>
 <label>Speed<select id="units"><option>KM/H</option><option>MPH</option></select></label>
+<label class="assist">Auto-centering<input id="autoCenter" type="checkbox" role="switch"><span aria-hidden="true"></span></label>
 <label for="sensitivity">Steering sensitivity <output id="sensitivityValue" for="sensitivity">1.0x</output><input type="range" id="sensitivity" min="0.4" max="2" step="0.1" value="1"></label>
 <label>Music<input id="music" type="range" max="100"></label>
 <label>Engine / SFX<input id="sfx" type="range" max="100"></label>
@@ -97,5 +118,5 @@ function retryGame(){
 }
 setTimeout(retryGame,15000)
 </script>
-<script type="module" src="./js/main.js?v=8" onerror="retryGame()"></script>
+<script type="module" src="./js/main.js?v=10" onerror="retryGame()"></script>
 </body></html>

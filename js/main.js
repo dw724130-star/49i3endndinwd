@@ -1,11 +1,12 @@
-import {canisters,supply} from './nitro.js?v=8';
+import {supply} from './nitro.js?v=9';
 import * as T from 'three';
-import {data,save,catalog} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=7';
+import {data,save} from './storage.js';
+import {buildTrack,names,dispose} from './environments.js?v=9';
 import {minimap} from './minimap.js?v=6';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=8';
-import {pipeline,reflections} from './shaders.js?v=6';
-import {effects,glowColors} from './effects.js?v=6';
+import {showroom} from './garage.js?v=10';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=10';
+import {pipeline,reflections} from './shaders.js?v=9';
+import {effects,atmosphere} from './effects.js?v=9';
 import {controls,tilt} from './controls.js?v=8';
 import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
 
@@ -15,8 +16,8 @@ $('settings').innerHTML=icon('<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.7
 $('garageBtn').innerHTML=icon('<path d="M2 21V8l10-5 10 5v13H2Zm4 0V11h12v10M6 15h12M6 18h12"/>')+'Garage';
 $('adjust').insertAdjacentHTML('afterbegin',$('settings').innerHTML);
 const symbol=name=>icon('<use href="#ic-'+name+'"/>');
-const totalLaps=3,grid=[0,3,2,1,0,3,1,2,0,3,2,1];
-let preview,previewSkin;
+const totalLaps=3,grid=[0,3,2,1,4,7,1,2,0,3,6,5];
+let weather;
 const ordinal=n=>n+(['th','st','nd','rd'][n]||'th');
 let drawMap,finalUntil=0;
 const mountain=icon('<path d="M1 19 9 5l5 9 3-5 6 10H1Zm5-9 3 2 2-3"/>');
@@ -24,7 +25,7 @@ const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,powerPrefer
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
 renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
 const camera=new T.PerspectiveCamera(50,1,.075,1550),V=T.Vector3;
-let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,drifting=0,place=1,tab='body',post,warp=0;
+let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,drifting=0,place=1,post,warp=0;
 let quality,ratio,avg=1/60,adjustAt=0,previous=0;
 const cap=()=>Math.min(devicePixelRatio,[1,1.45,1.75][quality]);
 function resize(){
@@ -39,13 +40,14 @@ function load(race=false,preserve=false){
  const delays=preserve?world?.supply?.cells.map(cell=>cell.delay):null;
  const previousCars=preserve?cars:[],taken=preserve?fx?.coins.map(c=>c.taken):null;
  post?.dispose();post=null;
- preview=null;
+
  if(world){dispose(world.scene);renderer.renderLists.dispose()}
  quality=data.quality;ratio=cap();avg=1/60;adjustAt=time+1;resize();
  world=buildTrack(data.track,quality,data.shader);fx=null;cars=[];
  reflections(renderer,world.scene,world.lighting);
+ weather=atmosphere(world,quality);
  for(let i=0;i<(race?grid.length:1);i++){
-  const c=car(i?grid[i]:data.body,i?0:data.paint,i,world.night&&!i,data.shader);
+  const c=car(i?grid[i]:data.body,i,world.night&&!i,data.shader);
   if(!race)c.x=0;else if(!previousCars[i])startTiming(c,world.length,data.difficulty);
   if(previousCars[i]){
    const {root,shell,wheels,...motion}=previousCars[i];
@@ -56,9 +58,9 @@ function load(race=false,preserve=false){
  player=cars[0];
  drawMap=race?minimap($('minimap'),world.samples):null;
  if(race){
-  fx=effects(world,quality);world.supply=supply(world,data.tank);
+  fx=effects(world,quality);world.supply=supply(world);
   if(delays)world.supply.cells.forEach((cell,i)=>cell.delay=delays[i])
- }else if(state==='Garage'&&tab==='tank')showTank(previewSkin??data.tank);
+ }
  if(taken)fx.coins.forEach((coin,i)=>coin.taken=taken[i]);
  post=pipeline(renderer,world.scene,camera,data.shader)
 }
@@ -66,7 +68,8 @@ function screenState(next){
  state=next;input.clear();
  const drive=['Racing','Paused','Results'].includes(next);
  main.classList.toggle('drive',drive);
- document.querySelector('header').hidden=drive;
+ main.classList.toggle('shopping',next==='Garage');
+ document.querySelector('header').hidden=drive||next==='Garage';
  $('options').hidden=$('menu').hidden=next!=='Menu';
  $('garage').hidden=next!=='Garage';$('hud').hidden=next!=='Racing';
  $('bank').textContent=data.coins.toLocaleString();
@@ -80,7 +83,7 @@ function format(t){
  const ticks=Math.round(t*100);
  return Math.floor(ticks/6000)+':'+(ticks%6000/100).toFixed(2).padStart(5,'0')
 }
-const recordKey=(track=data.track)=>['world4',totalLaps,track,data.mode,data.difficulty].join('-');
+const recordKey=(track=data.track)=>['world5',totalLaps,track,data.mode,data.difficulty].join('-');
 async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
@@ -153,46 +156,16 @@ $('track').onclick=()=>{
   b.onclick=()=>{data.track=i;save();$('levels').close();load();screenState('Menu')};$('courses').append(b)
  });$('levels').showModal()
 };
-function showTank(skin){
- if(preview)dispose(preview);
- previewSkin=skin;preview=canisters(skin,1);
- preview.setMatrixAt(0,new T.Matrix4());preview.instanceMatrix.needsUpdate=true;
- world.scene.add(preview)
-}
-function garage(){
- if(tab==='tank')showTank(previewSkin??data.tank);
- else if(preview){dispose(preview);preview=null;previewSkin=undefined}
- screenState('Garage');$('tabs').replaceChildren();$('items').replaceChildren();
- for(const k in catalog){
-  const button=document.createElement('button');button.textContent=({tank:'Nitro Skins',nitro:'Flames'})[k]||k[0].toUpperCase()+k.slice(1);
-  button.classList.toggle('selected',tab===k);button.onclick=()=>{tab=k;garage()};$('tabs').append(button)
- }
- catalog[tab].forEach(([name,price],i)=>{
-  const equipped=data[tab]===i,owned=!price||data.owned.includes(tab+i);
-  const b=document.createElement('button');
-  if(tab==='underglow'){
-   const swatch=document.createElement('span');swatch.className='swatch';
-   swatch.style.background=i===5?'linear-gradient(115deg,#ff4a61,#dcff22,#05eeea,#b72eff)':'#'+glowColors[i].toString(16).padStart(6,'0');
-   b.append(swatch)
-  }
-  const inspecting=tab==='tank'&&previewSkin===i;
-  b.insertAdjacentHTML('beforeend',name+'<em>'+(tab==='tank'&&!inspecting?(equipped?'Equipped':'Preview'):equipped?'Equipped':owned?'Equip':price+' '+symbol('coin'))+'</em>');
-  b.classList.toggle('selected',tab==='tank'?inspecting:equipped);
-  b.onclick=()=>{
-   if(tab==='tank'&&!inspecting){previewSkin=i;garage();return}
-   if(equipped)return;
-   if(!owned){
-    if(data.coins<price){b.querySelector('em').textContent='Need '+(price-data.coins)+' more';return}
-    data.coins-=price;data.owned.push(tab+i)
-   }
-   data[tab]=i;save();
-   if(tab==='body'||tab==='paint'||tab==='tank'){dispose(player.root);player=cars[0]=car(data.body,data.paint,0,world.night,data.shader);player.x=0;world.scene.add(player.root);pose(player,world)}
-   garage()
-  };$('items').append(b)
- })
-}
-$('garageBtn').onclick=garage;$('back').onclick=()=>{
- if(preview){dispose(preview);preview=null;previewSkin=undefined}
+let studio;
+$('garageBtn').onclick=()=>{
+ screenState('Garage');
+ studio=showroom(renderer,symbol,icon)
+};
+$('back').onclick=()=>{
+ studio.dispose();studio=null;
+ dispose(player.root);
+ player=cars[0]=car(data.body,0,world.night,data.shader);
+ player.x=0;world.scene.add(player.root);pose(player,world);
  screenState('Menu')
 };
 $('settings').onclick=$('adjust').onclick=()=>$('prefs').showModal();
@@ -201,7 +174,7 @@ $('prefs').onclose=()=>{
 
  screenState(state)
 };
-for(const el of document.querySelectorAll('select,input')){
+for(const el of document.querySelectorAll('select,#prefs input')){
  const k=el.id,prop=el.type==='checkbox'?'checked':el.type==='range'?'valueAsNumber':'selectedIndex';
  el[prop]=data[k];
  if(k==='sensitivity')$('sensitivityValue').textContent=data[k].toFixed(1)+'x';
@@ -273,7 +246,7 @@ function race(dt){
  }
  if(c.finished)elapsed=c.finishTime;
  if(c.drift){drifting+=dt*8;earned+=Math.floor(drifting);drifting%=1}
- for(const o of cars)if(!o.out&&!o.finished&&o.root.position.distanceToSquared(c.root.position)<32400)fx.trail(o,dt,time);
+ for(const o of cars)if(!o.out&&!o.finished&&o.root.position.distanceToSquared(c.root.position)<32400)fx.trail(o,dt,time,camera);
  const coins=fx.update(dt,time,c);if(coins){earned+=coins;pickup()}
  place=standings(cars).indexOf(c)+1;
  $('message').textContent=elapsed<.7?'GO':elapsed<finalUntil?'FINAL LAP':'';
@@ -293,7 +266,7 @@ function hud(){
  $('field').textContent=cars.length;$('fuel').value=player.fuel;
  $('distance').value=player.progress/totalLaps;
  $('reserve').textContent=Math.round(player.fuel)+'%';
- const burning=player.turbo&&!player.boost;
+ const burning=player.burning;
  $('bars').classList.toggle('active',burning);
  $('nitroToggle').setAttribute('aria-pressed',String(burning));
  $('pedals').style.setProperty('--charge',player.fuel+'%')
@@ -303,33 +276,31 @@ let cameraRow,lookRow;
 function view(dt){
 
  const c=player,portrait=camera.aspect<=1;
- if(state==='Menu'||state==='Garage'){
-  const a=state==='Garage'?time*.22:(data.track===1?-.85:.42)+.11*Math.sin(time*.24);
+ if(state==='Garage'){studio.draw(dt);return}
+ if(state==='Menu'){
+  const a=(data.track===1?-.85:.42)+.11*Math.sin(time*.24);
   const radius=portrait?Math.max(10.2,6.7/camera.aspect):Math.max(7.15,12.65/camera.aspect);
   offset.set(Math.sin(a),0,-Math.cos(a)).multiplyScalar(radius);
   shift.set(Math.cos(a),0,Math.sin(a)).multiplyScalar(portrait?0:radius*camera.aspect*.11);
-  target.set(0,portrait?(state==='Garage'?-.75:1.66):1.04,0).add(shift);
-  camera.position.copy(c.root.localToWorld(offset.add(shift).setY(portrait?(state==='Garage'?1.2:2.86):2.18)));
+  target.set(0,portrait?1.66:1.04,0).add(shift);
+  camera.position.copy(c.root.localToWorld(offset.add(shift).setY(portrait?2.86:2.18)));
   camera.lookAt(c.root.localToWorld(target));camera.fov=portrait?48:39
  }else{
   const hood=data.camera===1,far=data.camera===2;
-  const r=cameraRow=world.frame(c.s,cameraRow),eye=r.at(c.x,hood?1.48:far?5.2:3.35,offset).addScaledVector(r.f,hood?.54:far?-11:-8.1);
+  const r=cameraRow=world.frame(c.s,cameraRow),eye=r.at(c.x,(hood?1.48:far?5.2:3.35)+c.air*(hood?1:.36),offset).addScaledVector(r.f,hood?.54:far?-11:-8.1);
   camera.position.copy(eye);
   lookRow=world.frame(c.s+10,lookRow);camera.lookAt(lookRow.at(c.x*.86,hood?1.25:.24,target));
   warp=T.MathUtils.damp(warp,c.turbo?1:0,9,dt);
   camera.fov=57+Math.min(21,c.v*.283)+warp*7
  }
- for(const racer of cars)if(racer.root.visible){
-  const info=racer.root.userData,distance=racer.root.position.distanceToSquared(camera.position);
-  if(!info.detail||info.detail(distance))info.roll();
-  info.illuminate(racer,time,distance)
+ for(const racer of cars){
+  const distance=racer.root.position.distanceToSquared(camera.position);
+  // Retain the complete car until its silhouette is fully obscured by fog.
+  racer.root.visible=racer===player||(!racer.out&&!racer.finished&&distance<world.visibilitySq);
+  if(racer.root.visible)racer.root.userData.roll()
  }
- if(preview&&state==='Garage'){
-  preview.position.set(portrait?0:.81,portrait?.41:.32,-2.25).applyQuaternion(camera.quaternion).add(camera.position);
-  preview.quaternion.copy(camera.quaternion);preview.rotateZ(-.31);preview.rotateY(time*1.65);
-  preview.scale.setScalar(portrait?.31:.341)
- }
- camera.updateProjectionMatrix();world.update(camera.position,dt);
+ camera.updateProjectionMatrix();world.scene.userData.height=renderer.domElement.height;world.update(camera.position,dt);
+ weather(camera,time,state==='Racing'?c.v:0,world.sheltered(c.s));
  world.supply?.draw(time,camera.position);
  post.render(c.turbo?warp:0,dt);
  if(state==='Racing')drawMap(cars,time)

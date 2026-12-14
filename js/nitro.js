@@ -1,17 +1,8 @@
 import * as T from 'three';
 
-const themes=[
- // casing, luminous core, radius, facets, ribs, collars
- [0x8eacc2,0x17edff,.32,24,4,2],
- [0x162448,0xd23aff,.35,6,6,3],
- [0xffae16,0xfff4a2,.39,32,3,2],
- [0xc6fafb,0x19adff,.305,12,0,5],
- [0x30213f,0xff147e,.38,8,4,4]
-];
-
-// Bake the cylinder, valve, cage and luminous bands into one draw per pool.
-export function canisters(skin,count){
- const [metal,glow,r,n,ribs,bands]=themes[skin];
+const glow=0x17edff;
+function canisters(count){
+ const metal=0x8eacc2,r=.32,n=24,ribs=4,bands=2;
  const positions=[],normals=[],colors=[];
  function add(g,color,emission=0){
   const c=new T.Color(color).multiplyScalar(1+emission);
@@ -36,14 +27,12 @@ export function canisters(skin,count){
  for(let i=0;i<bands;i++){
   const y=.72*(i/(bands-1)-.5);
   const ring=new T.TorusGeometry(r,.029,5,n).rotateX(Math.PI/2);
-  if(skin===4)ring.rotateZ(i%2?.48:-.48);
   add(ring.translate(0,y,0),metal)
  }
  for(let i=0;i<ribs;i++){
   const a=i*Math.PI*2/ribs;
   add(new T.CylinderGeometry(.042,.042,.88,6).translate(r*.94*Math.cos(a),0,r*.94*Math.sin(a)),metal)
  }
- if(skin===4)add(new T.TorusGeometry(.526,.027,6,24).rotateX(1.15),glow,2);
  const g=new T.BufferGeometry();
  for(const [k,array] of Object.entries({position:positions,normal:normals,color:colors}))
   g.setAttribute(k,new T.Float32BufferAttribute(array,3));
@@ -56,54 +45,36 @@ export function canisters(skin,count){
  mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
  return mesh
 }
-export function mounts(shell,skin){
- const pair=canisters(skin,2),dummy=new T.Object3D();
- for(let i=0;i<2;i++){
-  const s=i*2-1;
-  dummy.position.set(s*.63,.55,-2.447);dummy.rotation.z=Math.PI/2;
-  dummy.scale.setScalar(.228);dummy.updateMatrix();pair.setMatrixAt(i,dummy.matrix)
- }
- pair.instanceMatrix.needsUpdate=true;pair.computeBoundingSphere();pair.frustumCulled=true;shell.add(pair)
-}
-export function supply(world,skin){
- const rows=Math.floor(world.length/117),cells=[];
- for(let i=0;i<rows;i++){
-  const s=world.length*(i+.69)/rows,r=world.frame(s),side=Math.sign(r.bend)||1;
-  const lanes=Math.abs(r.bend)>.105?[side*3,-side*11]:[i%2?0:3.6,(i%3?-1:1)*8];
-  for(const x of lanes)cells.push({s,x,p:r.at(x,1.24),delay:0})
- }
- const tanks=canisters(skin,cells.length),dummy=new T.Object3D();
- tanks.count=0;world.scene.add(tanks);
- // Ordered pairs let the AI and collision code search just the upcoming rows.
- const spacing=world.length/rows;
- function target(c){
-  const start=Math.floor(c.s/spacing-.69);
-  let best=null,cost=Infinity;
-  for(let j=1;j<=2;j++){
-   const row=start+j,distance=(row+.69)*spacing-c.s;
-   if(distance>151)break;
-   for(let k=0;k<2;k++){
-    const cell=cells[((row%rows+rows)%rows)*2+k];
-    const lateral=Math.abs(cell.x-c.x);
-    if(cell.delay>0||lateral>2.2+distance*10/Math.max(20,c.v))continue;
-    const score=distance+lateral*3+(c.index%2===k?0:7);
-    if(score<cost){cost=score;best=cell}
-   }
+export function supply(world){
+ // Reserve a single bottle at a corner exit in each sector.
+ const cells=[.07,.32,.56,.81].map((u,i)=>{
+  let s=u*world.length,best=-Infinity;
+  for(let offset=0;offset<world.length*.10;offset+=6){
+   const at=u*world.length+offset;
+   const score=Math.abs(world.bendAt(at-32))-Math.abs(world.bendAt(at+25))*1.8;
+   if(score>best){s=at;best=score}
   }
-  return best
+  const r=world.frame(s),x=(i%2?-1:1)*[3,6,4,7][i];
+  return {s,x,p:r.at(x,1.24),delay:0}
+ });
+ const tanks=canisters(cells.length),dummy=new T.Object3D();
+ tanks.count=0;world.scene.add(tanks);
+ function target(c){
+  for(const cell of cells){
+   const d=T.MathUtils.euclideanModulo(cell.s-c.s,world.length);
+   if(!cell.delay&&d<151&&Math.abs(cell.x-c.x)<2.2+d*10/Math.max(20,c.v))return cell
+  }
+  return null
  }
  function collect(cars,dt,burst){
-  for(const cell of cells)if(cell.delay>0)cell.delay=Math.max(0,cell.delay-dt);
-  for(const c of cars){
-   if(c.finished||c.out||c.fuel>=100)continue;
-   const row=Math.round(c.s/spacing-.69);
-   if(Math.abs((row+.69)*spacing-c.s)>2.12)continue;
-   const start=((row%rows+rows)%rows)*2;
-   for(let i=start;i<start+2;i++){
-    const cell=cells[i];
-    if(cell.delay||Math.abs(c.x-cell.x)>2.18)continue;
-    cell.delay=4;c.fuel=100;
-    if(burst)burst(cell.p,c,themes[skin][1])
+  for(const cell of cells){
+   cell.delay=Math.max(0,cell.delay-dt);
+   if(cell.delay)continue;
+   for(const c of cars){
+    if(c.finished||c.out||c.fuel>=100||Math.abs(c.s%world.length-cell.s)>2.12||Math.abs(c.x-cell.x)>2.18)continue;
+    cell.delay=14;c.fuel=100;
+    if(burst)burst(cell.p,c,glow);
+    break
    }
   }
  }

@@ -8,6 +8,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  const yaw=r=>Math.atan2(r.f.x,r.f.z);
  // Local positive x follows the car's X axis, opposite the lateral track offset.
  function site(r,offset,h=0,level=false){
+  if(offset)offset+=Math.sign(offset)*(r.width-17.5);
   const p=r.at(offset,h),rot=new T.Euler(level?0:-Math.asin(r.f.y),yaw(r),level?0:-r.bank,'YXZ');
   const matrix=new T.Matrix4().makeRotationFromEuler(rot).setPosition(p);
   function block(type,c,x,y,z,w,b,d,turn=0,pitch=0,roll=0){
@@ -45,7 +46,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  const sections=id===2?59:25;
  for(let j=0;j<sections;j++){
   const u=(j+.31)/sections;
-  if(id===0&&(u>.2&&u<.26||u>.602&&u<.676)||id===3&&u>.3&&u<.4)continue;
+  if(id===0&&(row(u).width<13||u>.2&&u<.26||u>.602&&u<.676)||id===3&&u>.3&&u<.4)continue;
   const s=j%2?-1:1,deck=site(row(u),s*20.55,.52),floor=id===2?steel:wood;
   deck.block('box',floor,0,-.42,0,4.1,.84,19);
   for(let k=-1;k<=1;k+=2){
@@ -121,7 +122,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
    stop.motion(0,7,0,(t,part)=>{
     for(let n=-3;n<=3;n++)part(n%2?cyan:0xff4fee,0,n*.48+.25*Math.sin(t),0,6+.6*Math.sin(n+t*3),.31,.1)
    });
-   for(let x=-16;x<=16;x+=2)shop.block('box',white,22+x,.037,0,1.15,.018,4)
+   for(let x=-16;x<=16;x+=2)shop.block('box',white,r.width+4.5+x,.037,0,1.15,.018,4)
   }else if(!(u>.3&&u<.4)){
    b('box',0xd8b581,0,1,0,10,7,12);
    b('box',white,0,5,0,12,1,14);b('glow',red,0,5.04,0,12.16,.344,14.16);
@@ -149,7 +150,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  }
  // Each carriage follows the banked rail independently through bends.
  if(id===2)for(let j=0;j<6;j++)for(let k=-1;k<=1;k++){
-  const distance=(.25+.04*j)*length+k*10,offset=j%2?13.5:-13.5;
+  const distance=(.25+.04*j)*length+k*10,offset=j%2?15:-15;
   const r=frame(distance),matrix=new T.Matrix4(),angles=new T.Euler(),point=new T.Vector3();
   motions.push({center:r.at(offset,10.9),anchor:matrix,draw(t,part){
    frame(distance+38*Math.sin(t*.28+j),r);

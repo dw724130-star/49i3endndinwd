@@ -1,8 +1,5 @@
 import * as T from 'three';
-export const flames=[0xff6500,0x197aff,0xa52aff,0x18ff88],smokes=[0xbbc2ca,0xff65ae,0x26eed5,0xaa5eff];
-import {data} from './storage.js';
 const V=T.Vector3,R=Math.random;
-export const glowColors=[0x00eaff,0xff1638,0xb23aff,0x13ff82,0xffb316];
 function falloff(ring=false){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
  const ctx=canvas.getContext('2d'),g=ctx.createRadialGradient(64,64,0,64,64,64);
@@ -14,32 +11,86 @@ function falloff(ring=false){
 function lightPlane(map){
  return new T.MeshBasicMaterial({map,transparent:true,blending:T.AdditiveBlending,depthWrite:false,toneMapped:false})
 }
-export function groundLights(root,index){
- const mat=lightPlane(falloff());
- const pool=new T.Mesh(new T.PlaneGeometry(5.1,7.9).rotateX(-Math.PI/2),mat);
- pool.position.y=.062;pool.renderOrder=2;root.add(pool);
- let rim;
- if(!index){
- rim=new T.MeshBasicMaterial({toneMapped:false});
- const strip=new T.InstancedMesh(new T.CylinderGeometry(.019,.019,2.02,6).rotateX(Math.PI/2),rim,2);
- for(const side of [-1,1]){
-  strip.setMatrixAt(side<0?0:1,new T.Matrix4().makeTranslation(side*1.038,.195,0))
+// Keep rain seed positions fixed in world space. Wrap the volume around the camera
+// in the vertex shader so movement has parallax without streaming a particle buffer.
+export function atmosphere({scene,wet,night,lighting},q){
+ const clock={value:0},speed={value:0},pixels={value:720};
+ let rain,glare;
+ if(wet){
+  const positions=new Float32Array([1250,2400,3900][q]*3);
+  for(let i=0;i<positions.length;i++)positions[i]=R();
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(positions,3));
+  const mat=new T.ShaderMaterial({
+   transparent:true,depthWrite:false,
+   uniforms:{clock,speed,pixels,tint:{value:new T.Color(night?0x9bcaff:0xd9f3ff)}},
+   vertexShader:`
+    uniform float clock,speed,pixels;
+    varying float alpha;
+    varying vec2 axis;
+    void main(){
+     vec3 box=vec3(44.,25.,44.);
+     vec3 velocity=vec3(3.8,-21.-position.x*7.,1.3);
+     vec3 delta=mod((position-.5)*box+velocity*clock-cameraPosition+.5*box,box)-.5*box;
+     vec3 view=mat3(viewMatrix)*delta;
+     gl_Position=projectionMatrix*vec4(view,1.);
+     float z=max(.1,-view.z);
+     gl_PointSize=clamp(pixels*.22/z,3.,46.);
+     vec3 v=mat3(viewMatrix)*velocity;
+     axis=normalize(vec2(v.x,-v.y)+vec2(view.x,-view.y)*speed/z*.54+vec2(.01));
+     alpha=(1.-smoothstep(12.,22.,length(delta)))*smoothstep(.45,2.,z);
+    }`,
+   fragmentShader:`
+    uniform vec3 tint;
+    varying vec2 axis;
+    varying float alpha;
+    void main(){
+     vec2 p=gl_PointCoord-.5;
+     float width=abs(dot(p,vec2(-axis.y,axis.x)));
+     float streak=(1.-smoothstep(.005,.055,width))*(1.-smoothstep(.1,.5,abs(dot(p,axis))));
+     gl_FragColor=vec4(tint,streak*alpha*.42);
+    }`
+  });
+  rain=new T.Points(g,mat);rain.frustumCulled=false;rain.renderOrder=6;scene.add(rain)
+ }else{
+  const material=new T.SpriteMaterial({map:falloff(),transparent:true,depthWrite:false,
+   color:0xffcd8b,blending:T.AdditiveBlending,fog:false});
+  glare=new T.Sprite(material);glare.scale.setScalar(410);scene.add(glare)
  }
- strip.instanceMatrix.needsUpdate=true;root.add(strip);
+ const seeds=[];
+ for(let i=0;i<70;i++){
+  const a=i*2.39996;
+  for(let j=0;j<2;j++)seeds.push(Math.cos(a),Math.sin(a),j)
  }
- return (c,time,distance=0)=>{
-  if(index){
-   pool.visible=distance<115*115
+ const lines=new T.BufferGeometry();lines.setAttribute('position',new T.Float32BufferAttribute(seeds,3));
+ const streaks=new T.LineSegments(lines,new T.ShaderMaterial({
+  transparent:true,depthWrite:false,depthTest:false,blending:T.AdditiveBlending,uniforms:{clock,speed},
+  vertexShader:`
+   uniform float clock,speed;
+   varying float opacity;
+   void main(){
+    float phase=fract(clock*2.7+position.x*39.1);
+    vec2 ray=position.xy/max(abs(position.x),abs(position.y));
+    float reach=.74+phase*.34+position.z*.12;
+    gl_Position=vec4(ray*reach,0.,1.);
+    opacity=position.z*smoothstep(52.,84.,speed)*sin(phase*3.14159);
+   }`,
+  fragmentShader:`varying float opacity;
+    void main(){gl_FragColor=vec4(.75,.87,1.,.48*opacity);}`
+ }));
+ streaks.frustumCulled=false;streaks.renderOrder=9;scene.add(streaks);
+ const forward=new V();
+ return (camera,time,v,sheltered)=>{
+  clock.value=time;speed.value=v;pixels.value=scene.userData.height||720;
+  streaks.visible=v>52;
+  if(rain)rain.visible=!sheltered;
+  if(glare){
+   glare.position.copy(camera.position).addScaledVector(lighting.sun,865);
+   const facing=camera.getWorldDirection(forward).dot(lighting.sun);
+   glare.material.opacity=.29*T.MathUtils.smoothstep(facing,.64,.99)
   }
-  const k=index?[0,4,1,0,3,2,5,2,4,3,0,1][index]:data.underglow;
-  if(k===5)mat.color.setHSL(time*.23%1,1,.5);else mat.color.setHex(glowColors[k]);
-  const pulse=.5+.5*Math.sin(time*4+c.s*.07);
-  const power=.5+.08*pulse+.003*c.v+(c.drift?.23:0)+(c.turbo?.45:0);
-  mat.opacity=Math.min(1,power)*(1-T.MathUtils.smoothstep(distance,65*65,115*115));mat.color.multiplyScalar(1.35+power*.55);
-  if(rim)rim.color.copy(mat.color).multiplyScalar(power)
  }
 }
-export function effects({scene,frame,length},q){
+export function effects({scene,frame,length,wet,sheltered},q){
  const count=[240,510,960][q],coins=[];
  const pool=Array.from({length:count},()=>({p:new V(),v:new V(),life:0}));
  const scratch=new V(),up=new V(0,1,0),direction=new V(),tint=new T.Color();
@@ -80,24 +131,74 @@ export function effects({scene,frame,length},q){
  function sparks(p){
   for(let i=0;i<20;i++)spawn(p,new T.Color(5,1.6,.17),.045+R()*.105,.16+R()*.32,6,16)
  }
- function trail(c,dt,time){
-  const local=(x,y,z)=>c.root.localToWorld(scratch.set(x,y,z));
-  for(const s of [-1,1]){
-   if(c.turbo){
-    const color=flames[c.index?c.index%4:data.nitro]??new T.Color().setHSL(time*2%1,1,.55);
-    spawn(local(s*c.exhaust,.39+c.lift,-2.46),new T.Color(color).multiplyScalar(4),.5,.095,1,0)
-   }
-   if(c.drift||Math.abs(c.x)>16.5&&c.v>5){
-    spawn(local(s,.2,-1.6),c.drift?smokes[data.smoke]:0x916642,c.drift?.64:.21,.61,3,4);
-    if(c.drift){
-     dummy.position.copy(local(s,.026,-1.46));dummy.quaternion.copy(c.root.quaternion);dummy.scale.set(1,1,c.v*dt+.25);dummy.updateMatrix();
-     skid.setMatrixAt(mark,dummy.matrix);mark=(mark+1)%count;skid.instanceMatrix.needsUpdate=true
+ // Tire mist and smoke use one soft billboard pool, independent of pickup sparks.
+ const vaporCount=[112,210,340][q],vapor=batch(new T.PlaneGeometry(1,1),
+  new T.MeshBasicMaterial({map:falloff(),transparent:true,opacity:.27,depthWrite:false,blending:T.AdditiveBlending}),vaporCount);
+ const plumes=Array.from({length:vaporCount},()=>({p:new V(),life:0}));
+ const flame=batch(new T.ConeGeometry(1,1,8).rotateX(-Math.PI/2),new T.MeshBasicMaterial({
+  transparent:true,depthWrite:false,blending:T.AdditiveBlending}),96);
+ const hot=new T.Color(5,1.6,.21),blue=new T.Color(.19,1.6,4),core=new T.Color(4,3,1);
+ const gears=[0,14,27,41,56,72,91,121];
+ let nozzle=0,tail=0;
+ const facing=new V(),aim=new V(),viewRotation=new T.Quaternion();
+ function trail(c,dt,time,camera){
+  if(!dt)return;
+  const dist=c.root.position.distanceToSquared(camera.position);
+  if(c.index&&aim.subVectors(c.root.position,camera.position).dot(camera.getWorldDirection(facing))< -3)return;
+  viewRotation.copy(camera.quaternion);
+  const local=(x,y,z)=>scratch.set(x,y,z).applyQuaternion(c.root.quaternion).add(c.root.position);
+  c.gear??=0;c.pop=Math.max(0,(c.pop||0)-dt);
+  if(c.gear<6&&c.v>gears[c.gear+1]){c.gear++;if(c.throttle)c.pop=.115}
+  if(c.gear>0&&c.v<gears[c.gear]-2)c.gear--;
+  const spray=wet&&c.v>24&&!sheltered(c.s);
+  const gravel=Math.abs(c.x)>c.edge-.14&&c.v>5;
+  for(const side of [-1,1]){
+   if(c.turbo||c.pop>0){
+    const length=(c.turbo?.86:.38)*(.7+R()*.52);
+    for(const k of [-1,1])for(let layer=0;layer<2;layer++){
+     const extent=layer?length*.54:length,radius=layer?.046:.082;
+     dummy.position.copy(local(side*(c.exhaust+k*.091),.372+c.lift,-2.46-extent*.5));
+     dummy.quaternion.copy(c.root.quaternion);dummy.scale.set(radius,radius,extent);
+     dummy.updateMatrix();flame.setMatrixAt(nozzle,dummy.matrix);
+     flame.setColorAt(nozzle++,layer?core:c.turbo?blue:hot)
     }
+   }
+   if(c.air<.04&&(spray||c.drift||gravel)&&dist<105*105&&(!c.index||dist<45*45||R()<.27)){
+    const density=c.drift?3:1;
+    for(let j=0;j<density;j++){
+     const puff=plumes[tail];tail=(tail+1)%vaporCount;
+     puff.p.copy(local(side*.95,.16,-1.56+j*c.v*dt/density));
+     puff.life=puff.max=(c.drift?.69:.38)*(.78+.4*R());
+     puff.size=c.drift?1.58:spray?1.05:.69;
+     puff.rise=(spray?1.58:1.04)*(.7+R()*.54);
+     puff.wind=side*(.37+R()*.82);puff.stretch=spray?1.64:1.17;
+     puff.color=c.drift?0xb1b7c5:spray?0xb8d7df:0xb87648
+    }
+   }
+   if(c.drift&&c.air<.04){
+    dummy.position.copy(local(side,.026,-1.46));dummy.quaternion.copy(c.root.quaternion);
+    dummy.scale.set(1,1,c.v*dt+.25);dummy.updateMatrix();
+    skid.setMatrixAt(mark,dummy.matrix);mark=(mark+1)%count;skid.instanceMatrix.needsUpdate=true
    }
   }
  }
+ function particles(dt){
+  flame.count=nozzle;
+  if(nozzle){flame.instanceMatrix.needsUpdate=flame.instanceColor.needsUpdate=true;nozzle=0}
+  let n=0;
+  for(const p of plumes){
+   if(p.life<=0||(p.life-=dt)<=0)continue;
+   const age=1-p.life/p.max,size=p.size*(.32+Math.sin(age*2.6));
+   p.p.y+=dt*p.rise;p.p.x+=dt*p.wind;
+   dummy.position.copy(p.p);dummy.quaternion.copy(viewRotation);
+   dummy.scale.set(size*p.stretch,size,1);dummy.updateMatrix();
+   vapor.setMatrixAt(n,dummy.matrix);vapor.setColorAt(n++,tint.setHex(p.color).multiplyScalar((1-age)**2))
+  }
+  vapor.count=n;
+  if(n)vapor.instanceMatrix.needsUpdate=vapor.instanceColor.needsUpdate=true
+ }
  function update(dt,t,c){
-  let gained=0;
+  particles(dt);let gained=0;
   coins.forEach((coin,i)=>{
    const gap=coin.s-(c.s-c.completedLaps*length),lateral=Math.abs(coin.x-c.x);
    if(coin.taken||gap>160||gap< -10){
