@@ -42,8 +42,9 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
    if(walk)part(0x222840,0,1.56+bob,travel+dir*.155,.23,.066,.04)
   },walk?0:s*Math.PI/2)
  }
- for(let j=0;j<25;j++){
-  const u=(j+.31)/25;
+ const sections=id===2?59:25;
+ for(let j=0;j<sections;j++){
+  const u=(j+.31)/sections;
   if(id===0&&(u>.2&&u<.26||u>.602&&u<.676)||id===3&&u>.3&&u<.4)continue;
   const s=j%2?-1:1,deck=site(row(u),s*20.55,.52),floor=id===2?steel:wood;
   deck.block('box',floor,0,-.42,0,4.1,.84,19);
@@ -189,11 +190,12 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
    for(let k=0;k<21;k++)part(id===3?0xe4a866:id===0?0xb7cb50:white,15*Math.sin(k*34+i+t*.08),2*Math.sin(t+k),((t*2+k*4)%84)-42,.076,.036,.08,t+k)
   })
  }
- return animate(scene,motions)
+ const crowd=animate(scene,motions),traffic=id===2?airTraffic(scene,frame,length):null;
+ return (eye,t)=>{crowd(eye,t);if(traffic)traffic(t)}
 }
 
 function animate(scene,motions){
- const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),2048);
+ const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),3072);
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.setColorAt(0,new T.Color());
  mesh.instanceColor.setUsage(T.DynamicDrawUsage);mesh.frustumCulled=false;scene.add(mesh);
  const dummy=new T.Object3D(),color=new T.Color();
@@ -213,5 +215,46 @@ function animate(scene,motions){
   for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
    attr.clearUpdateRanges();if(count)attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true
   }
+ }
+}
+
+// Three traffic levels share a continuous closed route and four GPU pools.
+function airTraffic(scene,frame,length){
+ const count=108,dummy=new T.Object3D(),row=frame(0),tint=new T.Color();
+ function pool(g,mat,n){
+  const mesh=new T.InstancedMesh(g,mat,n);
+  mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);return mesh
+ }
+ const hull=pool(new T.SphereGeometry(1,9,5),new T.MeshStandardMaterial({metalness:.67,roughness:.24}),count);
+ const glass=pool(new T.SphereGeometry(1,8,4),new T.MeshStandardMaterial({color:0x081841,metalness:.72,roughness:.1}),count);
+ const jets=pool(new T.SphereGeometry(1,6,3),new T.MeshBasicMaterial(),count*2);
+ const trails=pool(new T.ConeGeometry(1,1,6).rotateX(-Math.PI/2),new T.MeshBasicMaterial({
+  transparent:true,opacity:.35,blending:T.AdditiveBlending,depthWrite:false
+ }),count*2);
+ for(let i=0;i<count;i++){
+  hull.setColorAt(i,tint.setHex([0x9ecae5,0x86309e,0xe6864a,0x223858,0x46a5af][i%5]));
+  tint.setHex(i%2?0x21faff:0xff2079).multiplyScalar(4);
+  for(let j=0;j<2;j++){jets.setColorAt(i*2+j,tint);trails.setColorAt(i*2+j,tint)}
+ }
+ const anchor=new T.Matrix4(),rotation=new T.Euler(),point=new T.Vector3();
+ function part(mesh,index,x,y,z,w,h,d){
+  dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.updateMatrix();
+  mesh.setMatrixAt(index,dummy.matrix.premultiply(anchor))
+ }
+ return t=>{
+  for(let i=0;i<count;i++){
+   const lane=i%3,dir=lane===1?-1:1;
+   frame((i+.22*Math.sin(i))*length/count+dir*(26+lane*10)*t,row);
+   rotation.set(-Math.asin(row.f.y),Math.atan2(row.f.x,row.f.z),-row.bank,'YXZ');
+   row.at((lane-1)*10+2*Math.sin(i*37),20+7*lane+Math.sin(i+t),point);
+   anchor.makeRotationFromEuler(rotation).setPosition(point);
+   part(hull,i,0,0,0,1.68,.51,3.5);part(glass,i,0,.39,dir*.14,1.04,.54,1.94);
+   for(let j=0;j<2;j++){
+    const x=j?1.08:-1.08;
+    part(jets,i*2+j,x,-.03,-dir*2.44,.34,.26,.64);
+    part(trails,i*2+j,x,-.03,-dir*5.56,.205,.145,5.6)
+   }
+  }
+  hull.instanceMatrix.needsUpdate=glass.instanceMatrix.needsUpdate=jets.instanceMatrix.needsUpdate=trails.instanceMatrix.needsUpdate=true
  }
 }

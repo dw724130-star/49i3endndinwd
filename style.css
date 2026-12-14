@@ -216,3 +216,14 @@ dd{font-size:21px;font-style:italic;margin:5px 0 0;display:flex;align-items:cent
  .actions button,.actions .go,#quit{grid-column:auto;min-height:44px;font-size:14px}
  #touch button{gap:1px}
 }
+
+#tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:6px}
+#tabs button{min-height:35px;letter-spacing:.02em}
+#reserve,#sensitivityValue{font-variant-numeric:tabular-nums;color:#9beaff}
+#reserve{min-width:34px;text-align:right}
+#bars.active,#touch #nitroToggle[aria-pressed=true]{color:#72faff;border-color:#50ecff;filter:drop-shadow(0 0 9px #0addff99)}
+#bars.active{background:#064152e0}
+#sensitivity{width:39%;touch-action:pan-y;accent-color:var(--lime)}
+#podium{max-height:32dvh;overflow-y:auto;overscroll-behavior:contain}
+@media(max-height:600px){#garage h2{display:none}#items{max-height:40dvh}#tabs button{min-height:31px}}
+@media(max-width:540px){#fuel{width:70px}#bars{font-size:10px;gap:5px}}

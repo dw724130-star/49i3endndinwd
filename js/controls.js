@@ -6,7 +6,7 @@ export async function tilt(){
   return true
  }catch{return false}
 }
-export function controls(pause,camera){
+export function controls(pause,camera,toggle){
  const keys=new Set(),touches=new Map(),wheel=document.querySelector('#wheel');
  let angle=0,turn=0,pointer;
  const map={ArrowUp:'gas',KeyW:'gas',ArrowDown:'brake',KeyS:'brake',KeyA:'left',ArrowLeft:'left',ArrowRight:'right',KeyD:'right',Space:'drift',ShiftLeft:'boost',ShiftRight:'boost'};
@@ -14,12 +14,13 @@ export function controls(pause,camera){
   if(document.querySelector('dialog[open]'))return;
   if(!e.repeat&&e.code==='Escape')pause();
   if(!e.repeat&&e.code==='KeyC')camera();
-  if(map[e.code]&&!document.querySelector('#hud').hidden){e.preventDefault();keys.add(e.code)}
+  if(map[e.code]&&!document.querySelector('#hud').hidden){e.preventDefault();if(map[e.code]==='boost'){if(!e.repeat)toggle();return}keys.add(e.code)}
  });
  addEventListener('keyup',e=>keys.delete(e.code));
  for(const b of document.querySelectorAll('[data-key]')){
   b.onpointerdown=e=>{
    e.preventDefault();b.setPointerCapture(e.pointerId);
+   if(b.dataset.key==='boost')toggle();
    touches.set(e.pointerId,b.dataset.key);b.classList.add('on')
   };
   b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>{touches.delete(e.pointerId);
@@ -43,6 +44,6 @@ export function controls(pause,camera){
  document.addEventListener('visibilitychange',clear);
  return {clear,read(){
   const set=new Set([...touches.values(),...[...keys].map(k=>map[k])]);
-  return {gas:set.has('gas'),brake:set.has('brake'),drift:set.has('drift'),boost:set.has('boost'),steer:Number(set.has('right'))-Number(set.has('left'))||(data.scheme===1?turn:data.scheme===2?angle:0)}
+  return {gas:set.has('gas'),brake:set.has('brake'),drift:set.has('drift'),steer:data.sensitivity*(Number(set.has('right'))-Number(set.has('left'))||(data.scheme===1?turn:data.scheme===2?angle:0))}
  }}
 }

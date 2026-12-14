@@ -1,8 +1,10 @@
+import {mounts} from './nitro.js';
+import {data} from './storage.js';
 import * as T from 'three';
-import {bodyFinish} from './shaders.js?v=5';
-import {pads} from './environments.js?v=5';
+import {bodyFinish} from './shaders.js?v=6';
+import {pads} from './environments.js?v=6';
 const TAU=Math.PI*2,V=T.Vector3,clamp=T.MathUtils.clamp;
-import {groundLights} from './effects.js?v=5';
+import {groundLights} from './effects.js?v=6';
 
 function canvasMap(width,height,draw){
  const canvas=document.createElement('canvas');
@@ -82,7 +84,8 @@ function collection(){
   for(let i=0;i<position.count;i++){
    positions.push(position.getX(i),position.getY(i),position.getZ(i));
    normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));
-   colors.push(c.r,c.g,c.b);uv.push(tex?.getX(i)??0,tex?.getY(i)??0)
+   const tint=g.attributes.color;
+   colors.push(tint?.getX(i)??c.r,tint?.getY(i)??c.g,tint?.getZ(i)??c.b);uv.push(tex?.getX(i)??0,tex?.getY(i)??0)
   }
   for(let i=0;i<(g.index?.count??position.count);i++)indices.push(offset+(g.index?g.index.getX(i):i));
   g.dispose()
@@ -151,9 +154,9 @@ export function car(style,finish,index=0,night=false,tier=2){
  const rear=[-1.49,-1.46,-1.53,-1.53][style],front=[1.46,1.43,1.51,1.43][style];
  const belt=[.936,1.015,1.021,.854][style],nose=[.702,.849,.885,.57][style];
  const tail=supercar?.902:belt+.038,exhaust=supercar?.29:.775;
- const number=['07','18','42','09','53','86'][index];
- const color=index?[0,0x00b4ff,0xffc401,0x932aff,0x7af20c,0xff1238][index]:[0xff5105,0x256035,0xdd0927,0x555966,0xffb917,0x04ffef,0xf8faff][finish];
- const accent=index?['','#fbff42','#151822','#20faff','#172222','#ffffff'][index]:finish===6?'#194bfc':'#141922';
+ const number=['07','18','42','09','53','86','25','91','64','31','14','77'][index];
+ const color=index?[0,0x00b4ff,0xffc401,0x932aff,0x7af20c,0xff1238,0xff58c5,0x21e1ba,0xf8faff,0xf7801f,0x6850ff,0x458452][index]:[0xff5105,0x256035,0xdd0927,0x555966,0xffb917,0x04ffef,0xf8faff][finish];
+ const accent=index?['','#fbff42','#151822','#20faff','#172222','#ffffff','#051334','#fbfcff','#ef134b','#06183f','#ff8022','#ffdc30'][index]:finish===6?'#194bfc':'#141922';
  const paint=bodyFinish(color,finish===1?.94:.16,.8,tier);
  const weave=canvasMap(64,64,ctx=>{
   for(let j=0;j<8;j++)for(let i=0;i<8;i++){
@@ -253,6 +256,7 @@ export function car(style,finish,index=0,night=false,tier=2){
   ctx.font='italic 900 56px Arial';ctx.textAlign='center';ctx.fillText('RUSH '+number,160,67)
  })}));
  plate.position.set(0,.511,-2.409);shell.add(plate);
+ if(!index)mounts(shell,data.tank);
  runningGear(root,wheels,radius,front,rear,width,index);
  const ao=canvasMap(128,256,ctx=>{
   function patch(x,z,w,h,a){
@@ -266,10 +270,40 @@ export function car(style,finish,index=0,night=false,tier=2){
  });
  const shadow=new T.Mesh(new T.PlaneGeometry(4,8).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map:ao,transparent:true,depthWrite:false}));
  shadow.position.y=.017;shadow.renderOrder=1;root.add(shadow);
+ // Beyond the close chase view, render the same loft and silhouette in one draw.
+ if(index){
+  const parts=collection(),surface=body.geometry.toNonIndexed();
+  const firstGlass=body.geometry.groups[0].count;
+  const rgb=new T.Color(color),tint=new T.Color(0x081528);
+  const colors=new T.BufferAttribute(new Float32Array(surface.attributes.position.count*3),3);
+  for(let i=0;i<colors.count;i++){
+   const shade=i<firstGlass?rgb:tint;
+   colors.setXYZ(i,shade.r,shade.g,shade.b)
+  }
+  surface.setAttribute('color',colors);parts.part(surface,white,0,lift,0);
+  parts.oval(black,0,wingY+lift,-2.06,span,.046,.21);
+  for(const s of [-1,1]){
+   parts.line(black,.04,[s*.69,tail+lift-.1,-1.87],[s*.69,wingY+lift,-2.03]);
+   parts.line(new T.Color(5,.012,.04),.038,[s*.14,tailY+lift,-2.385],[s*.85,tailY+lift,-2.385]);
+   parts.line(new T.Color(3,4,5),.032,[s*.43,nose*.76+lift,2.37],[s*.82,nose*.76+lift,2.37]);
+   for(const z of [front,rear]){
+    parts.part(new T.CylinderGeometry(radius,radius,.4,14).rotateZ(Math.PI/2),black,s*(width-.134),radius-.03,z);
+    parts.part(new T.CircleGeometry(.26,14).rotateY(s*Math.PI/2),0x888a92,s*(width+.07),radius-.03,z)
+   }
+  }
+  const far=new T.Mesh(parts.geometry(),new T.MeshStandardMaterial({vertexColors:true,metalness:.62,roughness:.25,envMapIntensity:1.5}));
+  const close=root.children.slice();far.visible=false;root.add(far);
+  root.userData.detail=distance=>{
+   const full=distance<(far.visible?22:24)**2;
+   for(const part of close)part.visible=full;
+   far.visible=!full&&distance<600**2;
+   return full
+  }
+ }
  root.userData.illuminate=groundLights(root,index);
  root.userData.brakeLamp=brakeLamp;
- return {root,shell,wheels,index,color,lift,exhaust,s:index*5,x:index%2?2:-2,v:0,lateral:0,
-  fuel:100,boost:0,contact:0,lane:0,steer:0,drift:false,passTime:0,passLane:0,slip:0}
+ return {root,shell,wheels,index,color,lift,exhaust,s:Math.floor(index/2)*8+(index%2)*2.8,x:index%2?2.65:-2.65,v:0,lateral:0,
+  fuel:100,nitroOn:false,boost:0,contact:0,lane:0,steer:0,drift:false,passTime:0,passLane:0,slip:0}
 }
 export function pose(c,track,dt=0){
  const r=track.frame(c.s,c.root.userData.sample);
@@ -320,17 +354,20 @@ function rival(c,cars,track,d,dt){
    c.passLane=options.sort((a,b)=>score(a)-score(b))[0];c.passTime=.64
   }
  }
- if(c.passTime>0)lane=c.passLane;
+ const cell=c.fuel<67?track.supply?.target(c):null;
+ if(cell)lane=cell.x;
+ if(c.passTime>0&&(!cell||closest<13))lane=c.passLane;
  const player=cars[0],gap=gapToCar(player);
  if(!player.out&&!player.finished&&Math.abs(gap)<14){
   if(d<2&&Math.abs(player.x-lane)<3.1)lane=player.x>0?-4.7:4.7;
   if(d===4&&Math.abs(gap)<3&&Math.abs(c.x-player.x)<3.6)lane=player.x
  }
  c.lane=T.MathUtils.damp(c.lane,clamp(lane,-13,13),5.4,dt);
- const limit=baseSpeed*speeds[d]*(1+.013*Math.sin(c.index*4));
+ const limit=baseSpeed*1.5*speeds[d]*(1+.013*Math.sin(c.index*4));
  const corner=clamp(bend*[1.32,1.08,.85,.68,.53][d],0,.47);
  const target=limit*(1-corner)+c.slip;
- const boost=d>=2&&c.fuel>(c.turbo?9:48)&&c.v>37&&bend<.113&&(d>=3||gap>12||pad);
+ const approach=Math.max(bend,Math.abs(track.bendAt(c.s+c.v*.95)));
+ const boost=c.fuel>0&&c.v>31&&approach<(leader?.14:.105)&&!c.boost;
  return {steer:clamp((c.lane-c.x)*.44,-1,1),gas:c.v<target||boost,
   brake:!boost&&c.v>target+3,boost,drift:false,limit}
 }
@@ -343,21 +380,21 @@ export function drive(c,input,cars,track,d,dt){
  const local=c.s%track.length;
  if(Math.abs(c.x)<2.38&&pads.some(u=>local>=u*track.length&&local<u*track.length+9))c.boost=1.04;
  c.drift=!!(drift&&c.v>13&&Math.abs(steer)>.1);
- if(!boost||c.fuel>16)c.empty=false;
- const nitro=boost&&!c.empty&&c.fuel>0;
+ if(ai)c.nitroOn=boost;
+ const nitro=c.nitroOn&&c.fuel>0&&!c.boost;
  c.turbo=!!(c.boost||nitro);
- c.fuel=clamp(c.fuel+dt*(nitro?-27:c.drift?24:[15,10,7,6,8][d]),0,100);
- if(!c.fuel)c.empty=true;
+ if(nitro)c.fuel=Math.max(0,c.fuel-27*dt);
+ if(!c.fuel)c.nitroOn=false;
  c.throttle=!!gas;c.braking=!!brake;
- const thrust=gas?(ai?[15,19,23,25,27][d]:24):0;
+ const thrust=gas?(ai?1.5*[15,19,23,25,27][d]:24):0;
  const drag=3+c.v*.102+(Math.abs(c.x)>16.5?Math.min(17,c.v*.49):0);
  const acceleration=thrust+(c.turbo?(d===4?42:35):0)+c.slip-drag-(brake?39:0)-(c.drift?5:0);
  const top=limit+c.slip+(c.turbo?(d===4?34:25):0);
  c.v=Math.max(0,c.v+dt*acceleration);
  if(c.v>top)c.v=Math.max(top,c.v-(Math.max(0,acceleration)+21)*dt);
  c.pitch=T.MathUtils.damp(c.pitch,brake?.043:gas?-.014:0,7,dt);
- c.steer=T.MathUtils.damp(c.steer,steer,12,dt);
- const assist=ai?0:[2.8,1.1,.18,.055,0][d]*(1-Math.abs(steer));
+ c.steer=T.MathUtils.damp(c.steer,clamp(steer,-1,1),12,dt);
+ const assist=ai?0:[2.8,1.1,.18,.055,0][d]*Math.max(0,1-Math.abs(steer));
  const force=ai?0:bend*c.v*[.05,.16,.29,.37,.46][d];
  const lateral=steer*Math.min(c.v*.7,c.drift?16:12)+force-assist*c.x;
  c.lateral=T.MathUtils.damp(c.lateral,clamp(lateral,-c.v,c.v),c.drift?(d>=3?3:4.6):9,dt);

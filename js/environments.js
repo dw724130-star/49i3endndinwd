@@ -1,13 +1,13 @@
-import {populate} from './worldLife.js';
+import {populate} from './worldLife.js?v=6';
 import * as T from 'three';
-import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=5';
+import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=6';
 export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon'];
 export const pads=[.09,.28,.49,.68,.86];
 const V=T.Vector3,C=T.Color,TAU=Math.PI*2;
 const palettes=[
  [0x3686dc,0xffefd2,0xadc9dd,0xffe2ba,0x639048],
  [0x905fd0,0xffba76,0xffc395,0xffad69,0xffce81],
- [0x070a26,0x633689,0x331d60,0x77baff,0x17182e],
+ [0x070a26,0x633689,0x452477,0x77baff,0x17182e],
  [0x5085bd,0xffca85,0xeaa477,0xffcb85,0xcd7842]
 ];
 
@@ -41,6 +41,7 @@ function frond(){
 }
 export function buildTrack(id,q,tier=2){
  const scene=new T.Scene(),forest=id===0,beach=id===1,night=id===2,desert=id===3;
+ scene.userData.eye=new V();
  const clock={value:0},[blue,glow,haze,sunlight,soil]=palettes[id];
  let seed=844+id;
  const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
@@ -89,7 +90,7 @@ export function buildTrack(id,q,tier=2){
  }
  const rows=Array.from({length:N+1},(_,i)=>frame(i*length/N));
  const sun=rows[0].f.clone().addScaledVector(rows[0].side,.36).setY(beach?.14:.47).normalize();
- scene.fog=new T.FogExp2(haze,[.0042,.004,.006,.004][id]);
+ scene.fog=new T.FogExp2(haze,[.0042,.004,.0047,.004][id]);
  const top=new C(blue),bottom=new C(glow);
  const sphere=new T.SphereGeometry(1100,48,40);
  const colors=[];
@@ -98,7 +99,7 @@ export function buildTrack(id,q,tier=2){
   colors.push(...bottom.clone().lerp(top,T.MathUtils.smoothstep(h,-.04,.59)).toArray())
  }
  sphere.setAttribute('color',new T.Float32BufferAttribute(colors,3));
- const dome=new T.Mesh(sphere,tier===4?skyMaterial(top,bottom,sun,night,clock):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
+ const dome=new T.Mesh(sphere,night||tier===4?skyMaterial(top,bottom,sun,night,clock):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
  scene.add(dome);
  if(tier!==4&&!night){
   const disc=new T.Mesh(new T.SphereGeometry(beach?36:19,24,16),new T.MeshBasicMaterial({color:new C(5,3,1),fog:false}));
@@ -234,11 +235,18 @@ export function buildTrack(id,q,tier=2){
   for(let j=0;j<3;j++)inst('rock',0x88542c,head.clone().add(new V(Math.sin(j*2)*.3,-.26,Math.cos(j*2)*.3)),[.26,.36,.26])
  }
  function tower(p,h,yaw){
-  const w=8+6*rnd();p.y-=9;
-  inst('windows',rnd()>.5?0xa4eaff:0xd9acff,p.clone().add(new V(0,h/2,0)),[w,h,w],yaw);
-  for(let j=0;j<3;j++)inst('box',0x2e3157,p.clone().add(new V(0,h+j*1.4,0)),[w*(1-j*.29),1.6,w*(1-j*.29)],yaw);
-  inst('pole',0x56658a,p.clone().add(new V(0,h+6,0)),[.17,10,.17]);
-  inst('glow',0xff2962,p.clone().add(new V(0,h+11,0)),[.36,.62,.36])
+  const w=10+7*rnd(),neon=rnd()<.5?0x18eaff:0xff1f98;
+  p.y-=9;
+  const at=(x,y,z)=>new V(x*Math.cos(yaw)+z*Math.sin(yaw),y,z*Math.cos(yaw)-x*Math.sin(yaw)).add(p);
+  let y=0;
+  for(let j=0;j<3;j++){
+   const size=w*(1-j*.18),height=h*[.57,.27,.16][j];
+   inst(neon===0x18eaff?'cyanTower':'pinkTower',j===1?0xcbb0ff:0xa4eaff,at(0,y+height/2,0),[size,height,size],yaw);
+   y+=height;
+  }
+  inst('pole',0x56658a,at(0,h+4,0),[.17,9,.17]);
+  inst('glow',0xff2962,at(0,h+9,0),[.36,.62,.36]);
+  if(rnd()<.34)inst('sign',0xffffff,at(0,h+3,-1),[w,4,.18],yaw+.35)
  }
  for(let i=0;i<N;i++){
   const row=rows[i],u=i/N,yaw=Math.atan2(row.f.x,row.f.z),slope=-Math.asin(row.f.y);
@@ -276,8 +284,19 @@ export function buildTrack(id,q,tier=2){
     }
    }
    if(night){
-    if(i%10===0)tower(roadside(s*21,-1),29+52*rnd(),yaw);
-    if(i%16===0)tower(roadside(s*43,-3),65+68*rnd(),yaw+.18);
+    if(i%11===0)tower(roadside(s*21,-1),16+42*rnd(),yaw);
+    if(i%13===0){
+     local('box',0x141831,s*15.6,2,[5,6,18]);
+     local('windows',0x63deff,s*13.07,2.48,[.22,3.6,16]);
+     local('glow',s>0?0x12faff:0xff27b5,s*12.91,4.61,[.68,.19,18])
+    }
+    if(i%151===36){
+     local('windows',0x7fa5fa,s*1.85,14.5,[25,3.8,5]);
+     local('box',0x1f2240,s*1.85,12.51,[25,.36,5.5]);
+     local('glow',0x24deff,s*1.85,12.26,[25,.13,5.6])
+    }
+    if(i%18===0)tower(roadside(s*43,-3),51+73*rnd(),yaw+.18);
+    if(i%34===0)tower(roadside(s*99,-5),100+108*rnd(),yaw);
     if(i%12===0){
      local('pole',0x697391,s*8.35,3,[.088,6.2,.088]);
      local('box',0xa7b5d4,s*7.16,6,[2.56,.11,.15]);
@@ -342,7 +361,7 @@ export function buildTrack(id,q,tier=2){
   if(key==='pine')geo=canopy();
   else if(key==='cone')geo=new T.ConeGeometry(1,1,12);
   else if(key==='leaf')geo=frond();
-  else if(key==='pole'||key==='bark'||key==='mesa')geo=new T.CylinderGeometry(key==='bark'?.71:key==='mesa'?.84:1,1,1,8);
+  else if(key==='pole'||key==='bark'||key==='mesa')geo=new T.CylinderGeometry(key==='bark'?.71:key==='mesa'?.84:1,1,1,night?5:8,1,night);
   else if(key==='rock')geo=new T.DodecahedronGeometry(1);
   else geo=new T.BoxGeometry();
   if(key==='bark'){
@@ -353,14 +372,28 @@ export function buildTrack(id,q,tier=2){
     }
    });
    map.repeat.set(2,4);mat=new T.MeshStandardMaterial({map})
-  }else if(key==='windows'){
+  }else if(key==='windows'||key.endsWith('Tower')){
    const map=texture(128,256,ctx=>{
     ctx.fillStyle='#10152d';ctx.fillRect(0,0,128,256);
     for(let x=0;x<128;x+=16)for(let y=0;y<256;y+=8){
      ctx.fillStyle=rnd()<.47?'#29335d':rnd()<.75?'#86ddff':'#ffd6a5';ctx.fillRect(x+2,y+2,12,4)
     }
    });
-   mat=new T.MeshBasicMaterial({map,color:new C(1.36,1.36,1.36)})
+   mat=new T.MeshBasicMaterial({map,color:new C(1.36,1.36,1.36)});
+   if(key!=='windows'){
+    // Facade UVs keep continuous light strips on every setback without extra boxes.
+    const trim=key==='cyanTower'?new C(.04,1.55,2.9):new C(2.7,.04,1.45);
+    mat.onBeforeCompile=shader=>{
+     shader.uniforms.neonTrim={value:trim};
+     shader.fragmentShader='uniform highp vec3 neonTrim;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      vec2 edge=min(vMapUv,1.-vMapUv);
+      vec2 aa=max(fwidth(vMapUv),vec2(.0001));
+      vec2 mask=1.-smoothstep(vec2(.009,.005)-aa*.5,vec2(.009,.005)+aa*.5,edge);
+      diffuseColor.rgb=mix(diffuseColor.rgb,neonTrim,max(mask.x,mask.y));`)
+    };
+    mat.customProgramCacheKey=()=> 'neon-facade'
+   }
   }else if(key.startsWith('mile')){
    const map=texture(128,160,ctx=>{
     ctx.fillStyle='#f5fff9';ctx.fillRect(0,0,128,160);
@@ -381,7 +414,15 @@ export function buildTrack(id,q,tier=2){
   else mat=new T.MeshStandardMaterial({flatShading:true,side:key==='leaf'?T.DoubleSide:T.FrontSide});
   if(tier>=2&&(key==='leaf'||key==='pine'))wind(mat,clock);
   const batch=new T.InstancedMesh(geo,mat,list.length);
-  // Repack only when entering a new cell. Each shape still costs one draw.
+  // Architecture stays resident. Only natural foliage uses the local grid.
+  if(!['leaf','pine','bark'].includes(key)){
+   for(let i=0;i<list.length;i++){
+    batch.setMatrixAt(i,list[i][0]);batch.setColorAt(i,list[i][1])
+   }
+   batch.instanceMatrix.needsUpdate=true;batch.instanceColor.needsUpdate=true;
+   batch.computeBoundingSphere();batch.frustumCulled=false;batch.receiveShadow=true;
+   scene.add(batch);continue
+  }
   const cells=new Map();
   for(const [m,c] of list){
    const x=Math.floor(m.elements[12]/80),z=Math.floor(m.elements[14]/80),id=x*1024+z;
@@ -404,11 +445,12 @@ export function buildTrack(id,q,tier=2){
    }
   })
  }
+ batches.clear();
  let cx,cz;
  function update(p,dt){
   const x=Math.floor(p.x/80),z=Math.floor(p.z/80);
   if(x!==cx||z!==cz){for(const refresh of pools)refresh(x,z);cx=x;cz=z}
-  clock.value+=dt;
+  scene.userData.eye.copy(p);clock.value+=dt;
   life(p,clock.value);
   dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
  }

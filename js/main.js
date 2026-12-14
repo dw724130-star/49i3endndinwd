@@ -1,11 +1,12 @@
+import {canisters,supply} from './nitro.js';
 import * as T from 'three';
 import {data,save,catalog} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=5';
-import {minimap} from './minimap.js';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=5';
-import {pipeline,reflections} from './shaders.js?v=5';
-import {effects,glowColors} from './effects.js?v=5';
-import {controls,tilt} from './controls.js';
+import {buildTrack,names,dispose} from './environments.js?v=6';
+import {minimap} from './minimap.js?v=6';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=6';
+import {pipeline,reflections} from './shaders.js?v=6';
+import {effects,glowColors} from './effects.js?v=6';
+import {controls,tilt} from './controls.js?v=6';
 import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
 
 const $=id=>document.getElementById(id),main=document.querySelector('main'),summary=$('summary');
@@ -14,7 +15,8 @@ $('settings').innerHTML=icon('<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.7
 $('garageBtn').innerHTML=icon('<path d="M2 21V8l10-5 10 5v13H2Zm4 0V11h12v10M6 15h12M6 18h12"/>')+'Garage';
 $('adjust').insertAdjacentHTML('afterbegin',$('settings').innerHTML);
 const symbol=name=>icon('<use href="#ic-'+name+'"/>');
-const totalLaps=3;
+const totalLaps=3,grid=[0,3,2,1,0,3,1,2,0,3,2,1];
+let preview,previewSkin;
 const ordinal=n=>n+(['th','st','nd','rd'][n]||'th');
 let drawMap,finalUntil=0;
 const mountain=icon('<path d="M1 19 9 5l5 9 3-5 6 10H1Zm5-9 3 2 2-3"/>');
@@ -34,14 +36,16 @@ function resize(){
 addEventListener('resize',resize);
 function load(race=false,preserve=false){
  // Recreate GPU resources while retaining the current race and wallet.
+ const delays=preserve?world?.supply?.cells.map(cell=>cell.delay):null;
  const previousCars=preserve?cars:[],taken=preserve?fx?.coins.map(c=>c.taken):null;
  post?.dispose();post=null;
+ preview=null;
  if(world){dispose(world.scene);renderer.renderLists.dispose()}
  quality=data.quality;ratio=cap();avg=1/60;adjustAt=time+1;resize();
  world=buildTrack(data.track,quality,data.shader);fx=null;cars=[];
  reflections(renderer,world.scene,world.lighting);
- for(let i=0;i<(race?6:1);i++){
-  const c=car(i?[0,3,2,1,0,3][i]:data.body,i?0:data.paint,i,world.night&&!i,data.shader);
+ for(let i=0;i<(race?grid.length:1);i++){
+  const c=car(i?grid[i]:data.body,i?0:data.paint,i,world.night&&!i,data.shader);
   if(!race)c.x=0;else startTiming(c,world.length);
   if(previousCars[i]){
    const {root,shell,wheels,...motion}=previousCars[i];
@@ -51,7 +55,10 @@ function load(race=false,preserve=false){
  }
  player=cars[0];
  drawMap=race?minimap($('minimap'),world.samples):null;
- if(race)fx=effects(world,quality);
+ if(race){
+  fx=effects(world,quality);world.supply=supply(world,data.tank);
+  if(delays)world.supply.cells.forEach((cell,i)=>cell.delay=delays[i])
+ }else if(state==='Garage'&&tab==='tank')showTank(previewSkin??data.tank);
  if(taken)fx.coins.forEach((coin,i)=>coin.taken=taken[i]);
  post=pipeline(renderer,world.scene,camera,data.shader)
 }
@@ -77,7 +84,7 @@ const recordKey=(track=data.track)=>['world4',totalLaps,track,data.mode,data.dif
 async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
- elapsed=earned=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=6;screenState('Racing');
+ elapsed=earned=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=cars.length;screenState('Racing');
  $('message').textContent='3'
 }
 function showSummary(title,description){
@@ -118,7 +125,7 @@ function finish(){
   step(1/90,clock,true);clock+=1/90
  }
  place=standings(cars).indexOf(player)+1;
- const prize=player.out?0:[300,210,150,100,70,40][place-1];
+ const prize=player.out?0:[300,210,150,100,70,55,45,35,30,25,20,15][place-1];
  data.coins+=earned+prize;
  const key=recordKey();
  if(!player.out)data.best[key]=Math.min(data.best[key]||Infinity,elapsed);
@@ -127,7 +134,9 @@ function finish(){
   'Race time  '+format(elapsed)+(data.best[key]?'   /   Best  '+format(data.best[key]):'')+
   '\n'+(player.out?'Knocked out':('Placement +'+prize))+'   /   Total earned  '+(earned+prize)+' coins'+(saved?'':'\nStorage unavailable. Progress lasts this session.'))
 }
-const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}});
+const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}},()=>{
+ if(state==='Racing'&&player.fuel>0)player.nitroOn=!player.nitroOn
+});
 $('world').addEventListener('webglcontextlost',pause);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 addEventListener('blur',pause);
@@ -146,10 +155,18 @@ $('track').onclick=()=>{
   b.onclick=()=>{data.track=i;save();$('levels').close();load();screenState('Menu')};$('courses').append(b)
  });$('levels').showModal()
 };
+function showTank(skin){
+ if(preview)dispose(preview);
+ previewSkin=skin;preview=canisters(skin,1);
+ preview.setMatrixAt(0,new T.Matrix4());preview.instanceMatrix.needsUpdate=true;
+ world.scene.add(preview)
+}
 function garage(){
+ if(tab==='tank')showTank(previewSkin??data.tank);
+ else if(preview){dispose(preview);preview=null;previewSkin=undefined}
  screenState('Garage');$('tabs').replaceChildren();$('items').replaceChildren();
  for(const k in catalog){
-  const button=document.createElement('button');button.textContent=k[0].toUpperCase()+k.slice(1);
+  const button=document.createElement('button');button.textContent=({tank:'Nitro Skins',nitro:'Flames'})[k]||k[0].toUpperCase()+k.slice(1);
   button.classList.toggle('selected',tab===k);button.onclick=()=>{tab=k;garage()};$('tabs').append(button)
  }
  catalog[tab].forEach(([name,price],i)=>{
@@ -160,20 +177,26 @@ function garage(){
    swatch.style.background=i===5?'linear-gradient(115deg,#ff4a61,#dcff22,#05eeea,#b72eff)':'#'+glowColors[i].toString(16).padStart(6,'0');
    b.append(swatch)
   }
-  b.insertAdjacentHTML('beforeend',name+'<em>'+(equipped?'Equipped':owned?'Equip':price+' '+symbol('coin'))+'</em>');
-  b.classList.toggle('selected',equipped);
+  const inspecting=tab==='tank'&&previewSkin===i;
+  b.insertAdjacentHTML('beforeend',name+'<em>'+(tab==='tank'&&!inspecting?(equipped?'Equipped':'Preview'):equipped?'Equipped':owned?'Equip':price+' '+symbol('coin'))+'</em>');
+  b.classList.toggle('selected',tab==='tank'?inspecting:equipped);
   b.onclick=()=>{
+   if(tab==='tank'&&!inspecting){previewSkin=i;garage();return}
+   if(equipped)return;
    if(!owned){
     if(data.coins<price){b.querySelector('em').textContent='Need '+(price-data.coins)+' more';return}
     data.coins-=price;data.owned.push(tab+i)
    }
    data[tab]=i;save();
-   if(tab==='body'||tab==='paint'){dispose(player.root);player=cars[0]=car(data.body,data.paint,0,world.night,data.shader);player.x=0;world.scene.add(player.root);pose(player,world)}
+   if(tab==='body'||tab==='paint'||tab==='tank'){dispose(player.root);player=cars[0]=car(data.body,data.paint,0,world.night,data.shader);player.x=0;world.scene.add(player.root);pose(player,world)}
    garage()
   };$('items').append(b)
  })
 }
-$('garageBtn').onclick=garage;$('back').onclick=()=>screenState('Menu');
+$('garageBtn').onclick=garage;$('back').onclick=()=>{
+ if(preview){dispose(preview);preview=null;previewSkin=undefined}
+ screenState('Menu')
+};
 $('settings').onclick=$('adjust').onclick=()=>$('prefs').showModal();
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('prefs').onclose=()=>{
@@ -183,9 +206,11 @@ $('prefs').onclose=()=>{
 for(const el of document.querySelectorAll('select,input')){
  const k=el.id,prop=el.type==='checkbox'?'checked':el.type==='range'?'valueAsNumber':'selectedIndex';
  el[prop]=data[k];
+ if(k==='sensitivity')$('sensitivityValue').textContent=data[k].toFixed(1)+'x';
  el.oninput=async()=>{
   if(k==='scheme'&&el.selectedIndex===2&&!await tilt()){el.selectedIndex=0;alert('Tilt unavailable. Using touch buttons.')}
   data[k]=el[prop];save();volume();
+  if(k==='sensitivity')$('sensitivityValue').textContent=data[k].toFixed(1)+'x';
   if(k==='quality'||k==='shader'){
    load(!!fx,true);fx?.update(0,time,player);view(0)
   }
@@ -196,6 +221,10 @@ function scrape(c,p){
  if(c.contact>0)return;
  c.contact=.19;fx.sparks(p);
  if(c===player)impact()
+}
+function burst(point,c,color){
+ fx.burst(point,c,color);
+ if(c===player)pickup()
 }
 function step(dt,clock,simulating=false){
  const keys=simulating?null:input.read();
@@ -210,6 +239,7 @@ function step(dt,clock,simulating=false){
   const impulse=bump(a,b,world.length);
   if(!simulating&&impulse>5)scrape(a,world.frame(a.s).at((a.x+b.x)/2,.51))
  }
+ world.supply.collect(active,dt,simulating?null:burst);
  for(const c of active){
   const crossed=trackLap(c,c.previous,world.length,totalLaps,clock,dt);
   if(!simulating)pose(c,world,dt);
@@ -220,9 +250,9 @@ function step(dt,clock,simulating=false){
   }
  }
  // Final-lap knockouts lock a place. A knocked-out player can drive to the flag.
- if(data.mode&&checkpoint<=5){
+ if(data.mode&&checkpoint<cars.length){
   const field=standings(cars.filter(c=>!c.out));
-  if(field[0].progress>=totalLaps-1+checkpoint/6){
+  if(field[0].progress>=totalLaps-1+checkpoint/cars.length){
    const last=field.at(-1);
    last.out=true;last.elimination=checkpoint++;
    if(last!==player)last.root.visible=false;
@@ -244,7 +274,7 @@ function race(dt){
  }
  if(c.finished)elapsed=c.finishTime;
  if(c.drift){drifting+=dt*8;earned+=Math.floor(drifting);drifting%=1}
- for(const o of cars)if(!o.out&&!o.finished)fx.trail(o,dt,time);
+ for(const o of cars)if(!o.out&&!o.finished&&o.root.position.distanceToSquared(c.root.position)<32400)fx.trail(o,dt,time);
  const coins=fx.update(dt,time,c);if(coins){earned+=coins;pickup()}
  place=standings(cars).indexOf(c)+1;
  $('message').textContent=elapsed<.7?'GO':elapsed<finalUntil?'FINAL LAP':'';
@@ -263,14 +293,15 @@ function hud(){
  }
  $('field').textContent=cars.length;$('fuel').value=player.fuel;
  $('distance').value=player.progress/totalLaps;
+ $('reserve').textContent=Math.round(player.fuel)+'%';
+ $('bars').classList.toggle('active',player.nitroOn);
+ $('nitroToggle').setAttribute('aria-pressed',String(player.nitroOn));
  $('pedals').style.setProperty('--charge',player.fuel+'%')
 }
 const offset=new V(),shift=new V(),target=new V();
 let cameraRow,lookRow;
 function view(dt){
- for(const racer of cars)if(racer.root.visible){
-  racer.root.userData.roll();racer.root.userData.illuminate(racer,time)
- }
+
  const c=player,portrait=camera.aspect<=1;
  if(state==='Menu'||state==='Garage'){
   const a=state==='Garage'?time*.22:(data.track===1?-.85:.42)+.11*Math.sin(time*.24);
@@ -288,7 +319,19 @@ function view(dt){
   warp=T.MathUtils.damp(warp,c.turbo?1:0,9,dt);
   camera.fov=57+Math.min(21,c.v*.283)+warp*7
  }
- camera.updateProjectionMatrix();world.update(camera.position,dt);post.render(c.turbo?warp:0,dt);
+ for(const racer of cars)if(racer.root.visible){
+  const info=racer.root.userData,distance=racer.root.position.distanceToSquared(camera.position);
+  if(!info.detail||info.detail(distance))info.roll();
+  info.illuminate(racer,time,distance)
+ }
+ if(preview&&state==='Garage'){
+  preview.position.set(portrait?0:.81,portrait?.41:.32,-2.25).applyQuaternion(camera.quaternion).add(camera.position);
+  preview.quaternion.copy(camera.quaternion);preview.rotateZ(-.31);preview.rotateY(time*1.65);
+  preview.scale.setScalar(portrait?.31:.341)
+ }
+ camera.updateProjectionMatrix();world.update(camera.position,dt);
+ world.supply?.draw(time,camera.position);
+ post.render(c.turbo?warp:0,dt);
  if(state==='Racing')drawMap(cars,time)
 }
 function loop(now){

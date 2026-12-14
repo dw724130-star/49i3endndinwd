@@ -27,12 +27,15 @@ export function groundLights(root,index){
  }
  strip.instanceMatrix.needsUpdate=true;root.add(strip);
  }
- return (c,time)=>{
-  const k=index?[0,4,1,0,3,2][index]:data.underglow;
+ return (c,time,distance=0)=>{
+  if(index){
+   pool.visible=distance<115*115
+  }
+  const k=index?[0,4,1,0,3,2,5,2,4,3,0,1][index]:data.underglow;
   if(k===5)mat.color.setHSL(time*.23%1,1,.5);else mat.color.setHex(glowColors[k]);
   const pulse=.5+.5*Math.sin(time*4+c.s*.07);
   const power=.5+.08*pulse+.003*c.v+(c.drift?.23:0)+(c.turbo?.45:0);
-  mat.opacity=Math.min(1,power);mat.color.multiplyScalar(1.35+power*.55);
+  mat.opacity=Math.min(1,power)*(1-T.MathUtils.smoothstep(distance,65*65,115*115));mat.color.multiplyScalar(1.35+power*.55);
   if(rim)rim.color.copy(mat.color).multiplyScalar(power)
  }
 }
@@ -81,7 +84,7 @@ export function effects({scene,frame,length},q){
   const local=(x,y,z)=>c.root.localToWorld(scratch.set(x,y,z));
   for(const s of [-1,1]){
    if(c.turbo){
-    const color=flames[data.nitro]??new T.Color().setHSL(time*2%1,1,.55);
+    const color=flames[c.index?c.index%4:data.nitro]??new T.Color().setHSL(time*2%1,1,.55);
     spawn(local(s*c.exhaust,.39+c.lift,-2.46),new T.Color(color).multiplyScalar(4),.5,.095,1,0)
    }
    if(c.drift||Math.abs(c.x)>16.5&&c.v>5){
@@ -129,5 +132,10 @@ export function effects({scene,frame,length},q){
   });dust.instanceMatrix.needsUpdate=true;
   return gained
  }
- return {trail,update,sparks,coins}
+ function burst(point,c,color){
+  if(point.distanceToSquared(scene.userData.eye)>180*180)return;
+  const hot=new T.Color(color).multiplyScalar(4);
+  for(let i=0;i<19;i++)spawn(point,hot,.07+R()*.12,.24+R()*.25,6,6)
+ }
+ return {trail,update,sparks,coins,burst}
 }

@@ -131,7 +131,38 @@ export function ocean(clock,tier){
     gl_FragColor=vec4(mix(c,vec3(1.,.64,.44),smoothstep(100.,490.,distance(p,cameraPosition))),1.);`+output
  })
 }
+function neonSky(clock){
+ return new T.ShaderMaterial({
+  side:T.BackSide,depthWrite:false,uniforms:{t:clock},
+  vertexShader:precision+`varying highp vec3 ray;
+   void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`precision highp float;
+   varying highp vec3 ray;uniform float t;
+   float hash(float a){return fract(sin(a*73.63)*4375.32);}
+   void main(){
+    vec3 d=normalize(ray);
+    float u=atan(d.z,d.x)/6.2831853+.5, h=max(0.,d.y);
+    float mist=sin(d.x*9.+t*.08)*sin(d.z*11.-t*.14)+.42*sin(32.*h+d.z*15.);
+    vec3 c=mix(vec3(.25,.032,.48),vec3(.007,.004,.061),smoothstep(.05,.75,h+.037*mist));
+    c+=vec3(.01,.33,.44)*exp(-h*6.)*(.6+.4*sin(u*37.699));
+    float lane=floor(u*12.), x=fract(u*12.)-.5;
+    float shaft=abs(x-.34*h*sin(t*.36+lane*2.7));
+    c+=mix(vec3(.09,.49,.83),vec3(.75,.045,.49),hash(lane))*exp(-shaft/(.012+.155*h))
+      *(1.-smoothstep(.18,.78,h))*(.65+.21*mist);
+    float id=floor(u*132.), f=abs(fract(u*132.)-.5);
+    float tower=.04+hash(id)*.21+.095*step(.87,hash(id+8.));
+    tower+=step(f,.21)*.024+step(f,.024)*.051;
+    if(h<tower){
+     float pane=step(.66,fract(h*199.))*step(.45,fract(u*1320.))*step(.64,hash(id+floor(h*199.)));
+     c=mix(c,vec3(.012,.009,.055),.64)+vec3(.065,.24,.36)*pane;
+     c+=vec3(.85,.05,.39)*step(f,.022)*step(tower-.01,h);
+    }
+    c+=vec3(.07,.014,.17)*exp(-abs(d.y)*9.);
+    gl_FragColor=vec4(c,1.);`+output
+ })
+}
 export function skyMaterial(top,bottom,sun,night,clock){
+ if(night)return neonSky(clock);
  return new T.ShaderMaterial({
   depthWrite:false,side:T.BackSide,
   uniforms:{topColor:{value:top},horizon:{value:bottom},sunDir:{value:sun},t:clock,power:{value:night?.08:1}},

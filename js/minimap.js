@@ -44,7 +44,7 @@ export function minimap(canvas,points){
   if(w!==width||h!==height||dpr!==ratio)layout(w,h,ratio);
   ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
   ctx.clearRect(0,0,w,h);ctx.drawImage(base,0,0,w,h);
-  const size=Math.max(3.5,w*.027),player=cars[0];
+  const size=Math.max(2.7,w*.022),player=cars[0];
   const [x,y]=project(player.root.position);
   const placed=[[x,y]];
   for(const c of cars.slice(1)){
@@ -52,8 +52,8 @@ export function minimap(canvas,points){
    const [px,py]=project(c.root.position);
    let ax=px,ay=py;
    // Fan out only overlapping dots, retaining their link to the projected car.
-   for(let i=1;i<=48&&placed.some(([u,v])=>Math.hypot(ax-u,ay-v)<2*size+1);i++){
-    const r=Math.sqrt(i)*size*.89;
+   for(let i=1;i<=168&&placed.some(([u,v])=>Math.hypot(ax-u,ay-v)<2*size+1);i++){
+    const r=Math.sqrt(i)*size*.99;
     ax=Math.max(size+1,Math.min(w-size-1,px+r*Math.cos(i*2.4)));
     ay=Math.max(size+1,Math.min(h-size-1,py+r*Math.sin(i*2.4)))
    }
