@@ -17,7 +17,7 @@ try{
  const d=JSON.parse(localStorage.getItem(key));
  if(d){
   if(!d.version&&Number.isInteger(d.difficulty))d.difficulty++;
-  for(const [k,max] of Object.entries({coins:Number.MAX_SAFE_INTEGER,quality:2,scheme:2,camera:2,units:1,music:100,sfx:100,shader:4,difficulty:4,mode:1,track:3}))
+  for(const [k,max] of Object.entries({coins:Number.MAX_SAFE_INTEGER,quality:2,scheme:2,camera:2,units:1,music:100,sfx:100,shader:4,difficulty:5,mode:1,track:3}))
    if(Number.isInteger(d[k])&&d[k]>=0&&d[k]<=max)data[k]=d[k];
   if(Number.isFinite(d.sensitivity))data.sensitivity=Math.max(.4,Math.min(2,d.sensitivity));
   data.mute=d.mute===true;

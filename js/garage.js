@@ -1,7 +1,7 @@
 import * as T from 'three';
-import {car} from './vehicles.js?v=10';
+import {car} from './vehicles.js?v=11';
 import {data,lineup,save,specs,owned,equipCar} from './storage.js';
-import {dispose} from './environments.js?v=9';
+import {dispose} from './environments.js?v=11';
 
 const $=id=>document.getElementById(id);
 const palette=[0xff2336,0x157aff,0x1ece64,0xff550b,0xf3f7ff,0x262b34,0xffbd15,0x9639ff,0x10d9dc];

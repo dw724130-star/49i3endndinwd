@@ -1,7 +1,7 @@
 import {data,specs} from './storage.js';
 import * as T from 'three';
 import {bodyFinish} from './shaders.js?v=9';
-import {pads,halfWidth,startingGrid} from './environments.js?v=9';
+import {pads,halfWidth,startingGrid} from './environments.js?v=11';
 const TAU=Math.PI*2,V=T.Vector3,clamp=T.MathUtils.clamp;
 
 function canvasMap(width,height,draw){
@@ -329,19 +329,24 @@ export function pose(c,track,dt=0){
 const boostMultiplier=1.30;
 const baseSpeed=69;
 const tiers=[
- // skill, pace relative to the player, reaction window, acceleration
+ // Preserve personality and reaction windows separately from performance.
  {skill:.25,pace:.65,min:.45,max:.95,thrust:15},
  {skill:.45,pace:.78,min:.30,max:.65,thrust:18},
  {skill:.68,pace:.92,min:.15,max:.35,thrust:23},
  {skill:.85,pace:1.02,min:.05,max:.15,thrust:26},
- {skill:.98,pace:1.10,min:.05,max:.15,thrust:29}
-];
+ {skill:.98,pace:1.10,min:.05,max:.15,thrust:29},
+ {skill:1,pace:1.10,min:0,max:0,thrust:29,expert:true}
+].map(t=>{
+ const scale=t.expert?1.375:1;
+ return {...t,pace:t.pace*1.5*scale,thrust:t.thrust*1.5*scale,
+  grip:(54+t.skill*23)*1.5*scale*scale,braking:39*scale*scale}
+});
 const randomBetween=(a,b)=>a+(b-a)*Math.random();
 function driver(c,d){
  const tier=tiers[d],delay=randomBetween(tier.min,tier.max);
  return {
-  tier,baseLaneOffset:randomBetween(-.65,.65)*halfWidth,aggression:randomBetween(.2,.9),
-  paceVariance:randomBetween(-.05,.05),phase:randomBetween(0,TAU),
+  tier,baseLaneOffset:randomBetween(-.65,.65)*halfWidth,aggression:tier.expert?randomBetween(.91,1):randomBetween(.2,.9),
+  paceVariance:tier.expert?randomBetween(-.012,.012):randomBetween(-.05,.05),phase:randomBetween(0,TAU),
   launchDelay:delay,waiting:delay,gridLane:c.x,travel:0,targetLaneOffset:c.x,
   checkIn:randomBetween(2.5,4.5),state:'racing',remaining:0,outside:0,
   passTime:0,passLane:c.x,cell:null,decisionIn:0,burst:0,
@@ -389,17 +394,18 @@ function mistakes(p,bend,pressure,dt){
 }
 
 function rival(c,cars,track,dt){
- const p=c.driver,{skill,pace}=p.tier,botLimit=c.edge;
- const look=clamp(28+c.v*.1,28,35);
+ const p=c.driver,{skill,pace,expert,grip,braking}=p.tier,botLimit=c.edge;
+ const look=expert?clamp(17+c.v*.13,20,36):clamp(28+c.v*.1,28,35);
  const near=track.bendAt(c.s+8),ahead=track.bendAt(c.s+look);
  const far=track.bendAt(c.s+look+c.v*(.62-.31*p.aggression));
  const bend=Math.abs(near)>Math.abs(ahead)?near:ahead;
  const turn=Math.abs(far)>Math.abs(bend)?far:bend;
- let leader=null,closest=32,repel=0,pressure=false;
+ let challenger=null,behind=30,leader=null,closest=expert?48:32,repel=0,pressure=false;
  for(const o of cars){
   if(o===c||o.finished||o.out)continue;
   const dz=gapTo(o,c,track.length),dx=c.x-o.x;
   if(dz>0&&dz<closest&&Math.abs(dx)<2.58){leader=o;closest=dz}
+  if(expert&&dz< -5&&-dz<behind&&o.v>c.v&&Math.abs(dx)<8){challenger=o;behind=-dz}
   const distance2=dx*dx+dz*dz;
   if(distance2>100)continue;
   pressure=true;
@@ -409,30 +415,34 @@ function rival(c,cars,track,dt){
  }
  p.passTime=Math.max(0,p.passTime-dt);
  const closing=leader?c.v-leader.v:0;
- if(leader&&closest<22&&closing>.18&&!p.passTime&&p.state==='racing'&&p.travel>25){
+ if(leader&&closest<(expert?36:22)&&closing>.18&&!p.passTime&&p.state==='racing'&&p.travel>25){
   overtake(c,leader,cars,track.length)
  }
- c.slip=skill>.8&&leader&&closest>6&&closest<27?3+skill:0;
+ c.slip=skill>.8&&leader&&closest>6&&closest<(expert?46:27)?(expert?9:3+skill):0;
  mistakes(p,turn,pressure,dt);
 
  // Roll once per opportunity. A failed check cannot turn into a success on the next tick.
- const cell=c.fuel<74?track.supply?.target(c):null;
+ const cell=c.fuel<(expert?100:74)?track.supply?.target(c):null;
  if(cell!==p.cell){
-  p.cell=cell;p.seek=!!cell&&Math.random()<skill*skill
+  p.cell=cell;p.seek=!!cell&&Math.random()<Math.min(1,1.5*skill*skill)
  }
  p.decisionIn-=dt;p.burst=Math.max(0,p.burst-dt);
  const open=Math.abs(turn)<.125&&Math.abs(track.bendAt(c.s+c.v*1.12))<.15;
  if(!open||p.state!=='racing'||c.fuel<=0||c.boost)p.burst=0;
  if(p.decisionIn<=0){
-  p.decisionIn=randomBetween(.8,1.6)*(1.45-skill);
+  // Above the probability cap, spend the excess on quicker decisions.
+  const usage=1.5*skill**2.5;
+  p.decisionIn=expert?.05:randomBetween(.8,1.6)*(1.45-skill)/Math.max(1,usage);
   if(open&&p.state==='racing'&&c.v>27&&!c.boost&&c.fuel>0&&
-   Math.random()<skill**2.5*(p.passTime?1.55:1))p.burst=.3+1.44*skill
+   Math.random()<Math.min(1,usage*(p.passTime?1.55:1)))p.burst=expert?2.5:.3+1.44*skill
  }
  const apex=-clamp(ahead*5,-1,1);
  const natural=p.baseLaneOffset+1.18*Math.sin(p.phase+c.s*.014);
- let lane=T.MathUtils.lerp(natural,apex*8,skill*.79*Math.abs(apex));
+ const racingLine=expert?-clamp(track.bendAt(c.s+look+6)*5,-1,1):apex;
+ let lane=T.MathUtils.lerp(natural,racingLine*Math.min(8,botLimit*.58),skill*(expert?.98:.79)*Math.abs(racingLine));
+ if(challenger&&Math.abs(turn)<.16)lane=T.MathUtils.lerp(lane,challenger.x+challenger.lateral*.25,.8);
  if(cell&&p.seek)lane=cell.x;
- if(p.passTime)lane=p.passLane;
+ if(p.passTime&&!(expert&&cell&&p.seek&&closest>12))lane=p.passLane;
  const player=cars[0];
  if(skill<.5&&!player.out&&!player.finished&&Math.abs(gapTo(player,c,track.length))<19&&Math.abs(player.x-lane)<4.1){
   lane=player.x+(c.x>=player.x?5:-5)
@@ -453,21 +463,30 @@ function rival(c,cars,track,dt){
  const pursuit=2*error/Math.max(90,forward*forward+across*across);
  const avoid=clamp(repel,-1,1)*(17+10*(1-skill))/Math.max(500,c.v*c.v);
  const edge=Math.sign(c.x)*T.MathUtils.smoothstep(Math.abs(c.x),botLimit-2.65,botLimit)*.023;
- const maxCurve=Math.min(.104,(54+skill*23)/Math.max(1,c.v*c.v));
+ const maxCurve=Math.min(.104,grip/Math.max(1,c.v*c.v));
  // A missed braking point carries the car across its line until grip returns.
  const runout=p.state==='wide'?p.outside*.011*T.MathUtils.smoothstep(p.remaining,0,.34):0;
  const desired=clamp(pursuit+avoid+runout-edge,-maxCurve,maxCurve);
- p.curvature=T.MathUtils.damp(p.curvature,desired,8+skill*6,dt);
+ p.curvature=T.MathUtils.damp(p.curvature,desired,expert?22:8+skill*6,dt);
  const cmd=p.commands;
  cmd.steer=clamp(Math.atan(p.curvature*2.96)/.35,-1,1);
  cmd.limit=baseSpeed*pace*(1+p.paceVariance);
  const severity=Math.max(Math.abs(bend),Math.abs(far)*(1-.25*p.aggression));
  let target=cmd.limit*(1-clamp((severity-.07)*(.96-.56*skill),0,.49))+c.slip;
+ // Sample the braking distance, not just the next chord. At high speed
+ // a complete chicane may lie between two steering targets.
+ const horizon=Math.min(190,c.v*c.v/(2*braking)+look);
+ for(let distance=10;distance<horizon;distance+=14){
+  const curve=Math.abs(track.curvatureAt(c.s+distance));
+  if(curve<.003)continue;
+  const safe=grip*(.76+.16*p.aggression)/curve+2*braking*Math.max(0,distance-14+9*p.aggression);
+  if(target*target>safe)target=Math.sqrt(safe)
+ }
  if(p.state==='late')target=cmd.limit;
  if(p.state==='wide'||p.state==='recovering')target*=p.state==='wide'?.69:.86;
  const blocked=leader&&closest<7.5+Math.max(0,closing)*.34;
  if(blocked)target=Math.min(target,Math.max(0,leader.v-2));
- cmd.boost=p.burst>0&&!blocked;
+ cmd.boost=p.burst>0&&!blocked&&target>=cmd.limit*.95;
  cmd.gas=c.v<target||cmd.boost;
  cmd.brake=!cmd.boost&&c.v>target+1.4+2*p.aggression;
  return cmd
@@ -527,9 +546,9 @@ export function drive(c,input,cars,track,d,dt){
  c.throttle=!!gas;c.braking=!!brake;
  const thrust=gas?(ai?c.driver.tier.thrust:24+(c.spec.speed-83)*.25):0;
  const drag=3+c.v*.102+(Math.abs(c.x)>c.edge-.08?Math.min(17,c.v*.49):0);
- const extraThrust=c.boost?(d===4?42:35):nitro?30:mini?12+9*grip:0;
- const extraSpeed=c.boost?(d===4?34:25):nitro?limit*(boostMultiplier-1):mini?6+6*grip:0;
- const acceleration=thrust+extraThrust+c.slip-drag-(brake?39:0)-(c.drift?5:0);
+ const extraThrust=c.boost?(d>=4?42:35):nitro?30:mini?12+9*grip:0;
+ const extraSpeed=c.boost?(d>=4?34:25):nitro?limit*(boostMultiplier-1):mini?6+6*grip:0;
+ const acceleration=thrust+extraThrust+c.slip-drag-(brake?(ai?c.driver.tier.braking:39):0)-(c.drift?5:0);
  const top=limit+c.slip+extraSpeed;
  c.v=Math.max(0,c.v+dt*acceleration);
  if(c.v>top)c.v=Math.max(top,c.v-(Math.max(0,acceleration)+21)*dt);
@@ -538,8 +557,8 @@ export function drive(c,input,cars,track,d,dt){
  if(ai){advanceRival(c,track,dt);return 0}
  const response=c.drift?(d>=3?3:4.6)+grip*2:8+grip*4;
  if(data.autoCenter){
-  const assist=[2.8,1.1,.18,.055,0][d]*Math.max(0,1-Math.abs(steer));
-  const force=track.bendAt(c.s)*c.v*[.05,.16,.29,.37,.46][d]*(1.18-.4*grip);
+  const assist=[2.8,1.1,.18,.055,0,0][d]*Math.max(0,1-Math.abs(steer));
+  const force=track.bendAt(c.s)*c.v*[.05,.16,.29,.37,.46,.46][d]*(1.18-.4*grip);
   const lateral=steer*Math.min(c.v*.7,c.drift?14+4*grip:11+2*grip)+force-assist*c.x;
   c.lateral=T.MathUtils.damp(c.lateral,clamp(lateral,-c.v,c.v),response,dt);
   c.heading=0;c.s+=c.v*dt

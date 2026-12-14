@@ -1,10 +1,10 @@
-import {supply} from './nitro.js?v=9';
+import {supply} from './nitro.js?v=11';
 import * as T from 'three';
 import {data,save} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=9';
+import {buildTrack,names,dispose} from './environments.js?v=11';
 import {minimap} from './minimap.js?v=6';
-import {showroom} from './garage.js?v=10';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=10';
+import {showroom} from './garage.js?v=11';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=11';
 import {pipeline,reflections} from './shaders.js?v=9';
 import {effects,atmosphere} from './effects.js?v=9';
 import {controls,tilt} from './controls.js?v=8';
@@ -128,14 +128,15 @@ function finish(){
   step(1/90,clock,true);clock+=1/90
  }
  place=standings(cars).indexOf(player)+1;
- const prize=player.out?0:[300,210,150,100,70,55,45,35,30,25,20,15][place-1];
+ const multiplier=place<=3&&!player.out?(data.difficulty===5?3:data.difficulty===4?2:1):1;
+ const prize=player.out?0:multiplier*[300,210,150,100,70,55,45,35,30,25,20,15][place-1];
  data.coins+=earned+prize;
  const key=recordKey();
  if(!player.out)data.best[key]=Math.min(data.best[key]||Infinity,elapsed);
  const saved=save();screenState('Results');
  showSummary(ordinal(place)+' place',
   'Race time  '+format(elapsed)+(data.best[key]?'   /   Best  '+format(data.best[key]):'')+
-  '\n'+(player.out?'Knocked out':('Placement +'+prize))+'   /   Total earned  '+(earned+prize)+' coins'+(saved?'':'\nStorage unavailable. Progress lasts this session.'))
+  '\n'+(player.out?'Knocked out':('Placement +'+prize+(multiplier>1?' ('+multiplier+'x podium)':'')))+'   /   Total earned  '+(earned+prize)+' coins'+(saved?'':'\nStorage unavailable. Progress lasts this session.'))
 }
 const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}});
 $('world').addEventListener('webglcontextlost',pause);

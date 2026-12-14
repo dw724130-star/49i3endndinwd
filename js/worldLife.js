@@ -2,14 +2,15 @@ import * as T from 'three';
 
 const tau=2*Math.PI,white=0xfff4de,steel=0x455468,wood=0x95532e,cyan=0x39eeff,red=0xf03239;
 const jerseys=[red,cyan,0xffc217,0x9447ee,0x51e573,white];
-export function populate(scene,id,rows,inst,length,rnd,frame){
+export function populate(scene,id,rows,inst,length,rnd,frame,ground){
  const last=rows.length-1,motions=[];
  const row=u=>rows[Math.round(u*last)%last];
  const yaw=r=>Math.atan2(r.f.x,r.f.z);
  // Local positive x follows the car's X axis, opposite the lateral track offset.
  function site(r,offset,h=0,level=false){
   if(offset)offset+=Math.sign(offset)*(r.width-17.5);
-  const p=r.at(offset,h),rot=new T.Euler(level?0:-Math.asin(r.f.y),yaw(r),level?0:-r.bank,'YXZ');
+  const anchor=level&&offset?ground(rows.indexOf(r),Math.sign(offset),Math.abs(offset)-r.width):null;
+  const p=anchor?anchor.setY(anchor.y+h):r.at(offset,h),rot=new T.Euler(level?0:-Math.asin(r.f.y),yaw(r),level?0:-r.bank,'YXZ');
   const matrix=new T.Matrix4().makeRotationFromEuler(rot).setPosition(p);
   function block(type,c,x,y,z,w,b,d,turn=0,pitch=0,roll=0){
    const position=new T.Vector3(x,y,z).applyMatrix4(matrix);
@@ -61,9 +62,18 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  }
  // Cross-track bridges with a drivable deck above the racing surface.
  for(const u of [.155,.538,.834]){
-  const {block}=site(row(u),0);
+  const r=row(u),{block}=site(r,0,0,true);
   for(const s of [-1,1]){
-   block('box',steel,s*22,4,0,2.3,18,10);
+   // The first Alpine overpass spans the lower canyon as well as the road.
+   for(const x of [22,54]){
+    const foot=ground(rows.indexOf(r),s,x-r.width);
+    const base=Math.min(foot?foot.y-r.p.y-6:-80,-5);
+    block('box',steel,-s*x,(11+base)/2,0,x===22?2.3:8,11-base,10.4);
+    if(x===54&&(id===0||id===3)){
+     const end=ground(rows.indexOf(r),s,61-r.width)??foot;
+     if(end)inst('rock',id===0?0x55626a:0xa7492a,end,[17,Math.max(16,r.p.y-end.y+18),18],yaw(r))
+    }
+   }
    block('box',steel,0,12,s*5.4,116,1.34,.49);
    block('glow',id===2?cyan:0xffba4d,0,12.52,s*5.4,116,.12,.56);
    for(let i=0;i<12;i++){
@@ -75,6 +85,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  }
  for(let j=0;j<10;j++){
   const u=(j+.47)/10,r=row(u),s=j%2?-1:1;
+  if(id===0&&(r.width<14||u>.61&&u<.668))continue;
   const {block:b,motion}=site(r,26,0,true);
   if(id===0){
    b('box',wood,0,1.1,0,9,9,10);
@@ -164,18 +175,19 @@ export function populate(scene,id,rows,inst,length,rnd,frame){
  if(id===3){
   for(let i=0;i<last;i++){
    const u=i/last;
-   if(u<.311||u>=.386){
-    if(i%4===0)for(const s of [-1,1])inst('rock',0x8a842c,rows[i].at(s*20,.1),[1,.7,.9]);
-    continue
-   }
+   if(u<.311||u>=.386)continue
    const b=site(rows[i],0).block;
    b('box',steel,0,-.69,0,37,1.34,2.1);
-   b('box',0x88371e,0,-54,0,153,4,3);
+
    for(const s of [-1,1]){
     const phase=(u-.311)/.075*3,h=6+20*(2*(phase%1)-1)**2;
     b('box',red,s*18.36,h,0,.5,.59,2.4);
     if(i%3===0)b('pole',steel,s*18.36,h*.5,0,.095,h,.095);
-    if(phase%1<.016)b('box',red,s*18.8,0,0,1.6,57,2.11)
+    if(phase%1<.016){
+     b('box',red,s*18.8,11,0,1.6,35,2.11);
+     const r=rows[i];
+     inst('box',steel,r.at(s*18.8).setY(r.p.y-28),[1.7,56,2.22],yaw(r))
+    }
    }
   }
  }

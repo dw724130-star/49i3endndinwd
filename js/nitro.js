@@ -62,7 +62,8 @@ export function supply(world){
  function target(c){
   for(const cell of cells){
    const d=T.MathUtils.euclideanModulo(cell.s-c.s,world.length);
-   if(!cell.delay&&d<151&&Math.abs(cell.x-c.x)<2.2+d*10/Math.max(20,c.v))return cell
+   const expert=c.driver?.tier.expert;
+   if(!cell.delay&&d<(expert?230:151)&&Math.abs(cell.x-c.x)<2.2+d*(expert?18:12)/Math.max(20,c.v))return cell
   }
   return null
  }
