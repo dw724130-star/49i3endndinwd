@@ -102,7 +102,7 @@ export function supply(world,skin){
    for(let i=start;i<start+2;i++){
     const cell=cells[i];
     if(cell.delay||Math.abs(c.x-cell.x)>2.18)continue;
-    cell.delay=4;c.fuel=Math.min(100,c.fuel+36);
+    cell.delay=4;c.fuel=100;
     if(burst)burst(cell.p,c,themes[skin][1])
    }
   }

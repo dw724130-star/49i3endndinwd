@@ -43,7 +43,7 @@
 <aside id="mapFrame"><canvas id="minimap" aria-label="Circuit and live racer positions"></canvas></aside>
 <progress id="distance" aria-label="Race progress" max="1"></progress>
 <div id="speed"></div>
-<div id="bars">Nitro <progress id="fuel" aria-label="Nitro charge" max="100"></progress><span id="reserve">100%</span></div>
+<div id="bars">Nitro <progress id="fuel" aria-label="Nitro charge" max="100" value="0"></progress><span id="reserve">0%</span></div>
 <div id="message" role="status"></div>
 <div id="touch">
 <div id="steer"><button data-key="left" aria-label="Left"><svg aria-hidden="true" stroke="currentColor" viewBox="0 0 24 24"><use href="#ic-left"/></svg></button><button data-key="right" aria-label="Right"><svg aria-hidden="true" stroke="currentColor" viewBox="0 0 24 24"><use href="#ic-right"/></svg></button></div>
@@ -67,7 +67,7 @@
 <label>Music<input id="music" type="range" max="100"></label>
 <label>Engine / SFX<input id="sfx" type="range" max="100"></label>
 <label>Mute <meter id="signal" aria-label="Audio output" value="0" max="1"></meter><input id="mute" type="checkbox"></label>
-<p>WASD or arrows to drive · Space to drift · Shift or tap Nitro to toggle boost. Collect cells to refill · C to change camera · Esc to pause<br>Knockout locks in last place at each final-lap checkpoint. You can always finish all three laps.</p>
+<p>WASD or arrows to drive · Space to drift · Hold Shift or Nitro to boost. Collect a bottle for a full refill · C to change camera · Esc to pause<br>Knockout locks in last place at each final-lap checkpoint. You can always finish all three laps.</p>
 <button class="close go">Done</button></dialog>
 <dialog id="summary" aria-labelledby="summaryTitle">
 <div class="eyebrow"><svg aria-hidden="true" stroke="currentColor" viewBox="0 0 24 24"><use href="#ic-flag"/></svg><span id="venue"></span></div>
@@ -97,5 +97,5 @@ function retryGame(){
 }
 setTimeout(retryGame,15000)
 </script>
-<script type="module" src="./js/main.js?v=7" onerror="retryGame()"></script>
+<script type="module" src="./js/main.js?v=8" onerror="retryGame()"></script>
 </body></html>

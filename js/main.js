@@ -1,12 +1,12 @@
-import {canisters,supply} from './nitro.js';
+import {canisters,supply} from './nitro.js?v=8';
 import * as T from 'three';
 import {data,save,catalog} from './storage.js';
 import {buildTrack,names,dispose} from './environments.js?v=7';
 import {minimap} from './minimap.js?v=6';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=7';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=8';
 import {pipeline,reflections} from './shaders.js?v=6';
 import {effects,glowColors} from './effects.js?v=6';
-import {controls,tilt} from './controls.js?v=6';
+import {controls,tilt} from './controls.js?v=8';
 import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
 
 const $=id=>document.getElementById(id),main=document.querySelector('main'),summary=$('summary');
@@ -85,7 +85,7 @@ async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
  elapsed=earned=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=cars.length;screenState('Racing');
- $('message').textContent='3'
+ hud();$('message').textContent='3'
 }
 function showSummary(title,description){
  const paused=state==='Paused';
@@ -134,9 +134,7 @@ function finish(){
   'Race time  '+format(elapsed)+(data.best[key]?'   /   Best  '+format(data.best[key]):'')+
   '\n'+(player.out?'Knocked out':('Placement +'+prize))+'   /   Total earned  '+(earned+prize)+' coins'+(saved?'':'\nStorage unavailable. Progress lasts this session.'))
 }
-const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}},()=>{
- if(state==='Racing'&&player.fuel>0)player.nitroOn=!player.nitroOn
-});
+const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}});
 $('world').addEventListener('webglcontextlost',pause);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 addEventListener('blur',pause);
@@ -295,8 +293,9 @@ function hud(){
  $('field').textContent=cars.length;$('fuel').value=player.fuel;
  $('distance').value=player.progress/totalLaps;
  $('reserve').textContent=Math.round(player.fuel)+'%';
- $('bars').classList.toggle('active',player.nitroOn);
- $('nitroToggle').setAttribute('aria-pressed',String(player.nitroOn));
+ const burning=player.turbo&&!player.boost;
+ $('bars').classList.toggle('active',burning);
+ $('nitroToggle').setAttribute('aria-pressed',String(burning));
  $('pedals').style.setProperty('--charge',player.fuel+'%')
 }
 const offset=new V(),shift=new V(),target=new V();

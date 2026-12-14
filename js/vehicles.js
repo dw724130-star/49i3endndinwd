@@ -1,4 +1,4 @@
-import {mounts} from './nitro.js';
+import {mounts} from './nitro.js?v=8';
 import {data} from './storage.js';
 import * as T from 'three';
 import {bodyFinish} from './shaders.js?v=6';
@@ -303,7 +303,7 @@ export function car(style,finish,index=0,night=false,tier=2){
  root.userData.illuminate=groundLights(root,index);
  root.userData.brakeLamp=brakeLamp;
  return {root,shell,wheels,index,color,lift,exhaust,...startingGrid[index],v:0,lateral:0,
-  fuel:100,nitroOn:false,boost:0,contact:0,steer:0,drift:false,slip:0}
+  fuel:0,turbo:false,boost:0,contact:0,steer:0,drift:false,slip:0}
 }
 export function pose(c,track,dt=0){
  const r=track.frame(c.s,c.root.userData.sample);
@@ -322,6 +322,7 @@ export function pose(c,track,dt=0){
  }
 }
 
+const bottleSeconds=3.75,boostMultiplier=1.30;
 const baseSpeed=69,wallLimit=halfWidth-.92,botLimit=halfWidth-1.82;
 const tiers=[
  // skill, pace relative to the player, reaction window, acceleration
@@ -500,16 +501,17 @@ export function drive(c,input,cars,track,d,dt){
  const local=c.s%track.length;
  if(Math.abs(c.x)<2.38&&pads.some(u=>local>=u*track.length&&local<u*track.length+9))c.boost=1.04;
  c.drift=!!(drift&&c.v>13&&Math.abs(steer)>.1);
- if(ai)c.nitroOn=boost;
- const nitro=c.nitroOn&&c.fuel>0&&!c.boost;
- c.turbo=!!(c.boost||nitro);
- if(nitro)c.fuel=Math.max(0,c.fuel-27*dt);
- if(!c.fuel)c.nitroOn=false;
+ // Track pads provide their own boost and never consume bottle fuel.
+ const nitro=boost&&c.fuel>0&&!c.boost;
+ if(nitro)c.fuel=Math.max(0,c.fuel-dt*100/bottleSeconds);
+ c.turbo=!!(c.boost||(nitro&&c.fuel>0));
  c.throttle=!!gas;c.braking=!!brake;
  const thrust=gas?(ai?c.driver.tier.thrust:24):0;
  const drag=3+c.v*.102+(Math.abs(c.x)>16.5?Math.min(17,c.v*.49):0);
- const acceleration=thrust+(c.turbo?(d===4?42:35):0)+c.slip-drag-(brake?39:0)-(c.drift?5:0);
- const top=limit+c.slip+(c.turbo?(d===4?34:25):0);
+ const extraThrust=c.boost?(d===4?42:35):nitro?30:0;
+ const extraSpeed=c.boost?(d===4?34:25):nitro?limit*(boostMultiplier-1):0;
+ const acceleration=thrust+extraThrust+c.slip-drag-(brake?39:0)-(c.drift?5:0);
+ const top=limit+c.slip+extraSpeed;
  c.v=Math.max(0,c.v+dt*acceleration);
  if(c.v>top)c.v=Math.max(top,c.v-(Math.max(0,acceleration)+21)*dt);
  c.pitch=T.MathUtils.damp(c.pitch,brake?.043:gas?-.014:0,7,dt);
@@ -553,6 +555,7 @@ export function bump(a,b,length){
 
 // Physics uses unwrapped metres. Only the position on the circuit wraps.
 export function startTiming(c,length,d=data.difficulty){
+ c.fuel=0;c.boost=0;c.turbo=false;
  if(c.index)c.driver=driver(c,d);
  c.t=c.s/length;
  c.completedLaps=0;c.currentLap=1;c.sector=0;c.progress=c.t;
