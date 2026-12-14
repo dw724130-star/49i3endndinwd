@@ -1,10 +1,10 @@
 import * as T from 'three';
 import {data,save,catalog} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js';
+import {buildTrack,names,dispose} from './environments.js?v=5';
 import {minimap} from './minimap.js';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js';
-import {pipeline} from './shaders.js?v=2';
-import {effects,glowColors} from './effects.js';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=5';
+import {pipeline,reflections} from './shaders.js?v=5';
+import {effects,glowColors} from './effects.js?v=5';
 import {controls,tilt} from './controls.js';
 import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
 
@@ -24,7 +24,7 @@ renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
 const camera=new T.PerspectiveCamera(50,1,.075,1550),V=T.Vector3;
 let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,drifting=0,place=1,tab='body',post,warp=0;
 let quality,ratio,avg=1/60,adjustAt=0,previous=0;
-const cap=()=>Math.min(devicePixelRatio,[1,1.45,2][quality]);
+const cap=()=>Math.min(devicePixelRatio,[1,1.45,1.75][quality]);
 function resize(){
  const {clientWidth:w,clientHeight:h}=$('world');
  if(!w||!h)return;
@@ -37,8 +37,9 @@ function load(race=false,preserve=false){
  const previousCars=preserve?cars:[],taken=preserve?fx?.coins.map(c=>c.taken):null;
  post?.dispose();post=null;
  if(world){dispose(world.scene);renderer.renderLists.dispose()}
- quality=data.quality;ratio=cap();resize();
+ quality=data.quality;ratio=cap();avg=1/60;adjustAt=time+1;resize();
  world=buildTrack(data.track,quality,data.shader);fx=null;cars=[];
+ reflections(renderer,world.scene,world.lighting);
  for(let i=0;i<(race?6:1);i++){
   const c=car(i?[0,3,2,1,0,3][i]:data.body,i?0:data.paint,i,world.night&&!i,data.shader);
   if(!race)c.x=0;else startTiming(c,world.length);
@@ -72,7 +73,7 @@ function format(t){
  const ticks=Math.round(t*100);
  return Math.floor(ticks/6000)+':'+(ticks%6000/100).toFixed(2).padStart(5,'0')
 }
-const recordKey=(track=data.track)=>['world3',totalLaps,track,data.mode,data.difficulty].join('-');
+const recordKey=(track=data.track)=>['world4',totalLaps,track,data.mode,data.difficulty].join('-');
 async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
@@ -250,35 +251,44 @@ function race(dt){
  sound(c);
  if(c.finished)finish()
 }
+let lastSpeed,lastUnits;
 function hud(){
  $('rank').textContent=ordinal(place);$('earned').textContent=earned;
  $('lap').textContent='LAP '+player.currentLap+' / '+totalLaps;
  $('stats').querySelector('time').textContent=format(elapsed);
- $('speed').innerHTML=Math.round(player.v*(data.units?2.237:3.6))+' <small>'+(data.units?'MPH':'KM/H')+'</small>';
+ const speed=Math.round(player.v*(data.units?2.237:3.6));
+ if(speed!==lastSpeed||data.units!==lastUnits){
+  $('speed').innerHTML=speed+' <small>'+(data.units?'MPH':'KM/H')+'</small>';
+  lastSpeed=speed;lastUnits=data.units
+ }
  $('field').textContent=cars.length;$('fuel').value=player.fuel;
  $('distance').value=player.progress/totalLaps;
  $('pedals').style.setProperty('--charge',player.fuel+'%')
 }
+const offset=new V(),shift=new V(),target=new V();
+let cameraRow,lookRow;
 function view(dt){
- for(const racer of cars)racer.root.userData.illuminate(racer,time);
+ for(const racer of cars)if(racer.root.visible){
+  racer.root.userData.roll();racer.root.userData.illuminate(racer,time)
+ }
  const c=player,portrait=camera.aspect<=1;
  if(state==='Menu'||state==='Garage'){
   const a=state==='Garage'?time*.22:(data.track===1?-.85:.42)+.11*Math.sin(time*.24);
   const radius=portrait?Math.max(10.2,6.7/camera.aspect):Math.max(7.15,12.65/camera.aspect);
-  const offset=new V(Math.sin(a),0,-Math.cos(a)).multiplyScalar(radius);
-  const shift=new V(Math.cos(a),0,Math.sin(a)).multiplyScalar(portrait?0:radius*camera.aspect*.11);
-  const target=new V(0,portrait?(state==='Garage'?-.75:1.66):1.04,0).add(shift);
+  offset.set(Math.sin(a),0,-Math.cos(a)).multiplyScalar(radius);
+  shift.set(Math.cos(a),0,Math.sin(a)).multiplyScalar(portrait?0:radius*camera.aspect*.11);
+  target.set(0,portrait?(state==='Garage'?-.75:1.66):1.04,0).add(shift);
   camera.position.copy(c.root.localToWorld(offset.add(shift).setY(portrait?(state==='Garage'?1.2:2.86):2.18)));
   camera.lookAt(c.root.localToWorld(target));camera.fov=portrait?48:39
  }else{
   const hood=data.camera===1,far=data.camera===2;
-  const r=world.frame(c.s),eye=r.at(c.x,hood?1.48:far?5.2:3.35).addScaledVector(r.f,hood?.54:far?-11:-8.1);
+  const r=cameraRow=world.frame(c.s,cameraRow),eye=r.at(c.x,hood?1.48:far?5.2:3.35,offset).addScaledVector(r.f,hood?.54:far?-11:-8.1);
   camera.position.copy(eye);
-  camera.lookAt(world.frame(c.s+10).at(c.x*.86,hood?1.25:.24));
+  lookRow=world.frame(c.s+10,lookRow);camera.lookAt(lookRow.at(c.x*.86,hood?1.25:.24,target));
   warp=T.MathUtils.damp(warp,c.turbo?1:0,9,dt);
   camera.fov=57+Math.min(21,c.v*.283)+warp*7
  }
- camera.updateProjectionMatrix();world.update(c.root.position,dt);post.render(c.turbo?warp:0,dt);
+ camera.updateProjectionMatrix();world.update(camera.position,dt);post.render(c.turbo?warp:0,dt);
  if(state==='Racing')drawMap(cars,time)
 }
 function loop(now){
@@ -292,7 +302,7 @@ function loop(now){
  avg+=(real-avg)*.045;
  if(time>adjustAt){
   adjustAt=time+2;
-  const next=T.MathUtils.clamp(ratio+(avg>.022?-.15:avg<.0175?.075:0),.7,cap());
+  const next=T.MathUtils.clamp(ratio+(avg>.018?-.15:avg<.0175?.075:0),.7,cap());
   if(next!==ratio){ratio=next;resize()}
  }
  view(real)

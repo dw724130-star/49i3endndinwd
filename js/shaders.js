@@ -71,9 +71,10 @@ export function wind(material,clock){
   shader.uniforms.windTime=clock;
   shader.vertexShader='uniform float windTime;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
    #include <begin_vertex>
+   if(distance(instanceMatrix[3].xyz,cameraPosition)<180.){
    float phase=windTime*1.8+instanceMatrix[3].x*.34+instanceMatrix[3].z*.21;
    transformed.x+=.05*sin(phase)*(.65+position.y);
-   transformed.z+=.032*cos(phase*.83)*(.65+position.y);`)
+   transformed.z+=.032*cos(phase*.83)*(.65+position.y);}`)
  };
  material.customProgramCacheKey=()=> 'foliage-wind'
 }
@@ -95,8 +96,9 @@ export function roadSurface(material){
  material.customProgramCacheKey=()=> 'asphalt-grain'
 }
 export function bodyFinish(color,roughness,metalness,tier){
- if(tier<3)return new T.MeshStandardMaterial({color,roughness,metalness});
- const m=new T.MeshPhysicalMaterial({color,roughness,metalness,clearcoat:roughness>.8?.14:1,clearcoatRoughness:.16});
+
+ const m=new T.MeshPhysicalMaterial({color,roughness,metalness,clearcoat:roughness>.8?.14:1,clearcoatRoughness:.06,envMapIntensity:1.8});
+ if(tier<3)return m;
  m.onBeforeCompile=shader=>{
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
    float edge=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
@@ -144,4 +146,30 @@ export function skyMaterial(top,bottom,sun,night,clock){
     c+=vec3(1.,.71,.42)*power*(.52*pow(a,12.)+1.6*pow(a,320.)+6.*smoothstep(.9991,.9995,a));
     gl_FragColor=vec4(c,1.);`+output
  })
+}
+// Linear HDR panorama, with an uneven skyline and a small, bright solar disc.
+export function reflections(renderer,scene,{top,bottom,sun,night}){
+ if(!renderer.extensions.has('EXT_color_buffer_float')&&!renderer.extensions.has('EXT_color_buffer_half_float'))return;
+ const w=512,h=256,pixels=new Uint16Array(w*h*4),color=new T.Color(),v=new T.Vector3();
+ for(let y=0;y<h;y++){
+  const lat=Math.PI*((y+.5)/h-.5),height=Math.sin(lat);
+  for(let x=0;x<w;x++){
+   const lon=2*Math.PI*((x+.5)/w-.5),k=(y*w+x)*4;
+   v.set(Math.cos(lat)*Math.cos(lon),height,Math.cos(lat)*Math.sin(lon));
+   const skyline=night?.06+.28*Math.abs(Math.sin(Math.floor(x/9)*75)):.074+.034*Math.sin(lon*13)+.035*Math.cos(lon*7);
+   color.copy(bottom).lerp(top,T.MathUtils.smoothstep(height,0,.72)).multiplyScalar(night?.78:1.15);
+   if(height<skyline)color.setHex(night?0x121426:0x394452);
+   if(night&&height>0&&height<skyline&&x%9<2)color.setHex(x%2?0xff2989:0x26edff).multiplyScalar(4);
+   const shine=night?0:36*Math.pow(Math.max(0,sun.dot(v)),850);
+   pixels[k]=T.DataUtils.toHalfFloat(color.r+shine);pixels[k+1]=T.DataUtils.toHalfFloat(color.g+shine*.83);
+   pixels[k+2]=T.DataUtils.toHalfFloat(color.b+shine*.62);pixels[k+3]=15360
+  }
+ }
+ const source=new T.DataTexture(pixels,w,h,T.RGBAFormat,T.HalfFloatType);
+ source.mapping=T.EquirectangularReflectionMapping;source.needsUpdate=true;
+ const generator=new T.PMREMGenerator(renderer);
+ try{
+  const target=generator.fromEquirectangular(source);
+  scene.environment=target.texture;scene.userData.reflections=target
+ }finally{source.dispose();generator.dispose()}
 }

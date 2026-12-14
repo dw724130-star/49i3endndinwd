@@ -18,10 +18,14 @@ export function groundLights(root,index){
  const mat=lightPlane(falloff());
  const pool=new T.Mesh(new T.PlaneGeometry(5.1,7.9).rotateX(-Math.PI/2),mat);
  pool.position.y=.062;pool.renderOrder=2;root.add(pool);
- const rim=new T.MeshBasicMaterial({toneMapped:false});
+ let rim;
+ if(!index){
+ rim=new T.MeshBasicMaterial({toneMapped:false});
+ const strip=new T.InstancedMesh(new T.CylinderGeometry(.019,.019,2.02,6).rotateX(Math.PI/2),rim,2);
  for(const side of [-1,1]){
-  const strip=new T.Mesh(new T.BoxGeometry(.038,.029,2.02),rim);
-  strip.position.set(side*1.038,.195,0);root.add(strip)
+  strip.setMatrixAt(side<0?0:1,new T.Matrix4().makeTranslation(side*1.038,.195,0))
+ }
+ strip.instanceMatrix.needsUpdate=true;root.add(strip);
  }
  return (c,time)=>{
   const k=index?[0,4,1,0,3,2][index]:data.underglow;
@@ -29,11 +33,13 @@ export function groundLights(root,index){
   const pulse=.5+.5*Math.sin(time*4+c.s*.07);
   const power=.5+.08*pulse+.003*c.v+(c.drift?.23:0)+(c.turbo?.45:0);
   mat.opacity=Math.min(1,power);mat.color.multiplyScalar(1.35+power*.55);
-  rim.color.copy(mat.color).multiplyScalar(power)
+  if(rim)rim.color.copy(mat.color).multiplyScalar(power)
  }
 }
 export function effects({scene,frame,length},q){
- const count=[240,510,960][q],pool=[],coins=[];
+ const count=[240,510,960][q],coins=[];
+ const pool=Array.from({length:count},()=>({p:new V(),v:new V(),life:0}));
+ const scratch=new V(),up=new V(0,1,0),direction=new V(),tint=new T.Color();
  const dummy=new T.Object3D(),zero=new T.Matrix4().makeScale(0,0,0);
  function batch(g,m,n){
   const b=new T.InstancedMesh(g,m,n);b.frustumCulled=false;
@@ -62,21 +68,23 @@ export function effects({scene,frame,length},q){
  }
  let cursor=0,mark=0;
  function spawn(p,color,size,life,speed,gravity){
-  pool[cursor]={p:p.clone(),v:new V(R()-.5,R(),R()-.5).multiplyScalar(speed),life,max:life,size,gravity};
-  dust.setColorAt(cursor,new T.Color(color));dust.instanceColor.needsUpdate=true;
+  const item=pool[cursor];
+  item.p.copy(p);item.v.set(R()-.5,R(),R()-.5).multiplyScalar(speed);
+  item.life=item.max=life;item.size=size;item.gravity=gravity;
+  dust.setColorAt(cursor,tint.set(color));dust.instanceColor.needsUpdate=true;
   const particle=pool[cursor];cursor=(cursor+1)%count;return particle
  }
  function sparks(p){
   for(let i=0;i<20;i++)spawn(p,new T.Color(5,1.6,.17),.045+R()*.105,.16+R()*.32,6,16)
  }
  function trail(c,dt,time){
-  const local=(x,y,z)=>c.root.localToWorld(new V(x,y,z));
+  const local=(x,y,z)=>c.root.localToWorld(scratch.set(x,y,z));
   for(const s of [-1,1]){
    if(c.turbo){
     const color=flames[data.nitro]??new T.Color().setHSL(time*2%1,1,.55);
     spawn(local(s*c.exhaust,.39+c.lift,-2.46),new T.Color(color).multiplyScalar(4),.5,.095,1,0)
    }
-   if(c.drift||Math.abs(c.x)>6&&c.v>5){
+   if(c.drift||Math.abs(c.x)>16.5&&c.v>5){
     spawn(local(s,.2,-1.6),c.drift?smokes[data.smoke]:0x916642,c.drift?.64:.21,.61,3,4);
     if(c.drift){
      dummy.position.copy(local(s,.026,-1.46));dummy.quaternion.copy(c.root.quaternion);dummy.scale.set(1,1,c.v*dt+.25);dummy.updateMatrix();
@@ -100,7 +108,7 @@ export function effects({scene,frame,length},q){
     const p=c.root.localToWorld(new V(0,1.18,1.3));
     for(let j=0;j<21;j++){
      const particle=spawn(p,new T.Color(5,2.45,.19),.05+R()*.14,.19+R()*.28,7,9);
-     particle.v.addScaledVector(c.root.getWorldDirection(new V()),c.v*.64)
+     particle.v.addScaledVector(c.root.getWorldDirection(direction),c.v*.64)
     }
     return
    }
@@ -109,12 +117,13 @@ export function effects({scene,frame,length},q){
    if(pull)dummy.position.lerp(c.root.localToWorld(new V(0,1.18,1.3)),pull);
    dummy.rotation.set(0,coin.yaw+t*2.55+i*.37,0);dummy.scale.setScalar(1-.48*pull);dummy.updateMatrix();
    for(const item of pieces)item.setMatrixAt(i,dummy.matrix);
-   dummy.position.copy(coin.floor);dummy.quaternion.setFromUnitVectors(new V(0,1,0),coin.up);
+   dummy.position.copy(coin.floor);dummy.quaternion.setFromUnitVectors(up,coin.up);
    dummy.scale.setScalar((1-pull)*(1+.08*Math.sin(t*5+i)));dummy.updateMatrix();halo.setMatrixAt(i,dummy.matrix)
   });
   for(const item of coinParts)item.instanceMatrix.needsUpdate=true;
   pool.forEach((a,i)=>{
-   if((a.life-=dt)<=0){dust.setMatrixAt(i,zero);delete pool[i];return}
+   if(a.life<=0)return;
+   if((a.life-=dt)<=0){dust.setMatrixAt(i,zero);return}
    a.v.y-=dt*a.gravity;a.p.addScaledVector(a.v,dt);
    dummy.position.copy(a.p);dummy.scale.setScalar(a.size*a.life/a.max);dummy.updateMatrix();dust.setMatrixAt(i,dummy.matrix)
   });dust.instanceMatrix.needsUpdate=true;
