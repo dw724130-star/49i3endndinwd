@@ -1,9 +1,9 @@
 import {canisters,supply} from './nitro.js';
 import * as T from 'three';
 import {data,save,catalog} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=6';
+import {buildTrack,names,dispose} from './environments.js?v=7';
 import {minimap} from './minimap.js?v=6';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=6';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=7';
 import {pipeline,reflections} from './shaders.js?v=6';
 import {effects,glowColors} from './effects.js?v=6';
 import {controls,tilt} from './controls.js?v=6';
@@ -46,7 +46,7 @@ function load(race=false,preserve=false){
  reflections(renderer,world.scene,world.lighting);
  for(let i=0;i<(race?grid.length:1);i++){
   const c=car(i?grid[i]:data.body,i?0:data.paint,i,world.night&&!i,data.shader);
-  if(!race)c.x=0;else startTiming(c,world.length);
+  if(!race)c.x=0;else if(!previousCars[i])startTiming(c,world.length,data.difficulty);
   if(previousCars[i]){
    const {root,shell,wheels,...motion}=previousCars[i];
    Object.assign(c,motion);c.root.visible=root.visible
@@ -234,8 +234,9 @@ function step(dt,clock,simulating=false){
   const wall=drive(c,keys,cars,world,data.difficulty,dt);
   if(!simulating&&wall)scrape(c,world.frame(c.s).at(c.x+wall*1.14,.5))
  }
- for(let pass=0;pass<3;pass++)for(const a of active)for(const b of active){
-  if(a.index>=b.index||a.out||b.out)continue;
+ for(let pass=0;pass<3;pass++)for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++){
+  const a=active[i],b=active[j];
+  if(a.out||b.out)continue;
   const impulse=bump(a,b,world.length);
   if(!simulating&&impulse>5)scrape(a,world.frame(a.s).at((a.x+b.x)/2,.51))
  }

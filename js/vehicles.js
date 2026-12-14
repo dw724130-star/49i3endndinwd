@@ -2,7 +2,7 @@ import {mounts} from './nitro.js';
 import {data} from './storage.js';
 import * as T from 'three';
 import {bodyFinish} from './shaders.js?v=6';
-import {pads} from './environments.js?v=6';
+import {pads,halfWidth,startingGrid} from './environments.js?v=7';
 const TAU=Math.PI*2,V=T.Vector3,clamp=T.MathUtils.clamp;
 import {groundLights} from './effects.js?v=6';
 
@@ -302,15 +302,15 @@ export function car(style,finish,index=0,night=false,tier=2){
  }
  root.userData.illuminate=groundLights(root,index);
  root.userData.brakeLamp=brakeLamp;
- return {root,shell,wheels,index,color,lift,exhaust,s:Math.floor(index/2)*8+(index%2)*2.8,x:index%2?2.65:-2.65,v:0,lateral:0,
-  fuel:100,nitroOn:false,boost:0,contact:0,lane:0,steer:0,drift:false,passTime:0,passLane:0,slip:0}
+ return {root,shell,wheels,index,color,lift,exhaust,...startingGrid[index],v:0,lateral:0,
+  fuel:100,nitroOn:false,boost:0,contact:0,steer:0,drift:false,slip:0}
 }
 export function pose(c,track,dt=0){
  const r=track.frame(c.s,c.root.userData.sample);
  c.root.userData.sample=r;
  r.at(c.x,.045,c.root.position);
  c.root.rotation.set(-Math.asin(r.f.y),Math.atan2(r.f.x,r.f.z),-r.bank,'YXZ');
- c.root.rotateY(-c.lateral*(c.drift?.038:.011));
+ c.root.rotateY(c.driver?-c.driver.heading:-c.lateral*(c.drift?.038:.011));
  c.shell.position.y=c.lift+.007*Math.sin(c.s*1.9);
  c.shell.rotation.z=-c.lateral*.008;c.shell.rotation.x=c.pitch||0;
  const lamp=c.root.userData.brakeLamp;
@@ -318,64 +318,184 @@ export function pose(c,track,dt=0){
  lamp.emissive.setHex(c.braking?0xff3718:0xff001c);
  for(const {axle,wheel,radius,front} of c.wheels){
   wheel.rotation.x=(wheel.rotation.x+dt*c.v/radius)%(2*Math.PI);
-  if(front)axle.rotation.y=-c.steer*.35+clamp(r.bend*.5,-.18,.18)
+  if(front)axle.rotation.y=-c.steer*.35+(c.driver?0:clamp(r.bend*.5,-.18,.18))
  }
 }
 
-const speeds=[.60,.82,.98,1.05,1.12],baseSpeed=69;
+const baseSpeed=69,wallLimit=halfWidth-.92,botLimit=halfWidth-1.82;
+const tiers=[
+ // skill, pace relative to the player, reaction window, acceleration
+ {skill:.25,pace:.65,min:.45,max:.95,thrust:15},
+ {skill:.45,pace:.78,min:.30,max:.65,thrust:18},
+ {skill:.68,pace:.92,min:.15,max:.35,thrust:23},
+ {skill:.85,pace:1.02,min:.05,max:.15,thrust:26},
+ {skill:.98,pace:1.10,min:.05,max:.15,thrust:29}
+];
+const randomBetween=(a,b)=>a+(b-a)*Math.random();
+function driver(c,d){
+ const tier=tiers[d],delay=randomBetween(tier.min,tier.max);
+ return {
+  tier,baseLaneOffset:randomBetween(-.65,.65)*halfWidth,aggression:randomBetween(.2,.9),
+  paceVariance:randomBetween(-.05,.05),phase:randomBetween(0,TAU),
+  launchDelay:delay,waiting:delay,gridLane:c.x,travel:0,targetLaneOffset:c.x,
+  checkIn:randomBetween(2.5,4.5),state:'racing',remaining:0,outside:0,
+  passTime:0,passLane:c.x,cell:null,decisionIn:0,burst:0,
+  here:null,ahead:null,delta:new V(),position:new V(),curvature:0,heading:0,lastLateral:0,
+  commands:{drift:false,steer:0,gas:false,brake:false,boost:false}
+ }
+}
 function gapTo(a,b,length){
  const diff=a.s-b.s;
  return diff-Math.round(diff/length)*length
 }
-function rival(c,cars,track,d,dt){
- const local=c.s%track.length;
- const gapToCar=o=>gapTo(o,c,track.length);
- const near=track.bendAt(c.s+9),ahead=track.bendAt(c.s+23+c.v*.36);
- const bend=Math.max(Math.abs(near),Math.abs(ahead));
- const apex=clamp(-near*22+ahead*7,-1,1);
- let lane=apex*[2,3.8,5.5,7,8][d]+Math.sin(c.index*3.7)*1.3;
- const pad=pads.some(u=>u*track.length-local<53&&u*track.length-local>-6);
- if(pad)lane=0;
- let leader,closest=38;
- for(const o of cars){
-  if(o===c||o.finished||o.out)continue;
-  const distance=gapToCar(o);
-  if(distance>0&&distance<closest&&Math.abs(o.x-c.x)<2.48){leader=o;closest=distance}
+
+// Choose a passing side by measuring both free corridors, including cars closing from behind.
+function overtake(c,leader,cars,length){
+ const p=c.driver,space=botLimit-1;
+ let left=leader.x+space,right=space-leader.x;
+ for(const other of cars){
+  if(other===c||other===leader||other.finished||other.out)continue;
+  const gap=gapTo(other,c,length);
+  if(gap< -8||gap>26)continue;
+  const dx=other.x-leader.x+.32*other.lateral;
+  if(dx<0)left=Math.min(left,-dx-1.35);
+  else right=Math.min(right,dx-1.35)
  }
- c.passTime=Math.max(0,c.passTime-dt);
- c.slip=0;
- if(leader){
-  const gap=gapToCar(leader);
-  if(d===4&&gap>10){lane=leader.x;c.slip=5}
-  if(gap<(d===4?12:24)+Math.max(0,c.v-leader.v)*.28&&c.passTime===0){
-   const options=[-11,-7,-3.5,0,3.5,7,11];
-   const score=x=>Math.abs(x-lane)+.6*Math.abs(x-c.x)+cars.reduce((n,o)=>
-    n+(o!==c&&!o.out&&!o.finished&&Math.abs(gapToCar(o))<27&&Math.abs(o.x-x)<2.45?25:0),0);
-   c.passLane=options.sort((a,b)=>score(a)-score(b))[0];c.passTime=.64
+ if(Math.max(left,right)<3.1)return;
+ const side=left>right?-1:1;
+ p.passLane=clamp(leader.x+side*(4.8-p.aggression),-space,space);
+ p.passTime=1.12+.38*p.aggression
+}
+function mistakes(p,bend,pressure,dt){
+ const {skill}=p.tier;
+ p.checkIn-=dt;p.remaining-=dt;
+ if(p.checkIn<=0){
+  p.checkIn=randomBetween(2.5,4.5);
+  const odds=(1-skill)**1.62*(pressure?1.45:1);
+  if(p.state==='racing'&&Math.abs(bend)>.115+skill*.052&&Math.random()<odds){
+   p.state='late';p.remaining=.24+.15*p.aggression;p.outside=Math.sign(bend);
+   p.passTime=0;p.burst=0
   }
  }
- const cell=c.fuel<67?track.supply?.target(c):null;
- if(cell)lane=cell.x;
- if(c.passTime>0&&(!cell||closest<13))lane=c.passLane;
- const player=cars[0],gap=gapToCar(player);
- if(!player.out&&!player.finished&&Math.abs(gap)<14){
-  if(d<2&&Math.abs(player.x-lane)<3.1)lane=player.x>0?-4.7:4.7;
-  if(d===4&&Math.abs(gap)<3&&Math.abs(c.x-player.x)<3.6)lane=player.x
- }
- c.lane=T.MathUtils.damp(c.lane,clamp(lane,-13,13),5.4,dt);
- const limit=baseSpeed*1.5*speeds[d]*(1+.013*Math.sin(c.index*4));
- const corner=clamp(bend*[1.32,1.08,.85,.68,.53][d],0,.47);
- const target=limit*(1-corner)+c.slip;
- const approach=Math.max(bend,Math.abs(track.bendAt(c.s+c.v*.95)));
- const boost=c.fuel>0&&c.v>31&&approach<(leader?.14:.105)&&!c.boost;
- return {steer:clamp((c.lane-c.x)*.44,-1,1),gas:c.v<target||boost,
-  brake:!boost&&c.v>target+3,boost,drift:false,limit}
+ if(p.remaining>0)return;
+ if(p.state==='late'){p.state='wide';p.remaining=.78}
+ else if(p.state==='wide'){p.state='recovering';p.remaining=.60}
+ else p.state='racing'
 }
 
+function rival(c,cars,track,dt){
+ const p=c.driver,{skill,pace}=p.tier;
+ const look=clamp(28+c.v*.1,28,35);
+ const near=track.bendAt(c.s+8),ahead=track.bendAt(c.s+look);
+ const far=track.bendAt(c.s+look+c.v*(.62-.31*p.aggression));
+ const bend=Math.abs(near)>Math.abs(ahead)?near:ahead;
+ const turn=Math.abs(far)>Math.abs(bend)?far:bend;
+ let leader=null,closest=32,repel=0,pressure=false;
+ for(const o of cars){
+  if(o===c||o.finished||o.out)continue;
+  const dz=gapTo(o,c,track.length),dx=c.x-o.x;
+  if(dz>0&&dz<closest&&Math.abs(dx)<2.58){leader=o;closest=dz}
+  const distance2=dx*dx+dz*dz;
+  if(distance2>100)continue;
+  pressure=true;
+  const sign=Math.abs(dx)>.04?Math.sign(dx):c.index>o.index?1:-1;
+  const weight=(1-distance2/100)**2;
+  repel+=sign*weight*(1-T.MathUtils.smoothstep(Math.abs(dx),2.6,6.5))
+ }
+ p.passTime=Math.max(0,p.passTime-dt);
+ const closing=leader?c.v-leader.v:0;
+ if(leader&&closest<22&&closing>.18&&!p.passTime&&p.state==='racing'&&p.travel>25){
+  overtake(c,leader,cars,track.length)
+ }
+ c.slip=skill>.8&&leader&&closest>6&&closest<27?3+skill:0;
+ mistakes(p,turn,pressure,dt);
+
+ // Roll once per opportunity. A failed check cannot turn into a success on the next tick.
+ const cell=c.fuel<74?track.supply?.target(c):null;
+ if(cell!==p.cell){
+  p.cell=cell;p.seek=!!cell&&Math.random()<skill*skill
+ }
+ p.decisionIn-=dt;p.burst=Math.max(0,p.burst-dt);
+ const open=Math.abs(turn)<.125&&Math.abs(track.bendAt(c.s+c.v*1.12))<.15;
+ if(!open||p.state!=='racing'||c.fuel<=0||c.boost)p.burst=0;
+ if(p.decisionIn<=0){
+  p.decisionIn=randomBetween(.8,1.6)*(1.45-skill);
+  if(open&&p.state==='racing'&&c.v>27&&!c.boost&&c.fuel>0&&
+   Math.random()<skill**2.5*(p.passTime?1.55:1))p.burst=.3+1.44*skill
+ }
+ const apex=-clamp(ahead*5,-1,1);
+ const natural=p.baseLaneOffset+1.18*Math.sin(p.phase+c.s*.014);
+ let lane=T.MathUtils.lerp(natural,apex*8,skill*.79*Math.abs(apex));
+ if(cell&&p.seek)lane=cell.x;
+ if(p.passTime)lane=p.passLane;
+ const player=cars[0];
+ if(skill<.5&&!player.out&&!player.finished&&Math.abs(gapTo(player,c,track.length))<19&&Math.abs(player.x-lane)<4.1){
+  lane=player.x+(c.x>=player.x?5:-5)
+ }
+ if(p.state==='late'||p.state==='wide')lane=p.outside*(botLimit-.46);
+ if(p.state==='recovering')lane=T.MathUtils.lerp(lane,p.outside*12,p.remaining/.6);
+ // Hold the painted grid lanes until the rear row has room to accelerate.
+ lane=T.MathUtils.lerp(p.gridLane,lane,T.MathUtils.smoothstep(p.travel,18,85));
+ p.targetLaneOffset=T.MathUtils.damp(p.targetLaneOffset,clamp(lane,-15.2,15.2),3.9+3*p.aggression,dt);
+
+ // Pure pursuit in the actual banked road frame. A forward chord supplies signed
+ // steering curvature, and separation adds lateral acceleration independently.
+ const r=p.here=track.frame(c.s,p.here??undefined);
+ const goal=p.ahead=track.frame(c.s+look,p.ahead??undefined);
+ const chord=goal.at(p.targetLaneOffset,0,p.delta).sub(r.at(c.x,0,p.position));
+ const forward=chord.dot(r.f),across=chord.dot(r.side);
+ const error=across*Math.cos(p.heading)-forward*Math.sin(p.heading);
+ const pursuit=2*error/Math.max(90,forward*forward+across*across);
+ const avoid=clamp(repel,-1,1)*(17+10*(1-skill))/Math.max(500,c.v*c.v);
+ const edge=Math.sign(c.x)*T.MathUtils.smoothstep(Math.abs(c.x),13,botLimit)*.023;
+ const maxCurve=Math.min(.104,(54+skill*23)/Math.max(1,c.v*c.v));
+ // A missed braking point carries the car across its line until grip returns.
+ const runout=p.state==='wide'?p.outside*.011*T.MathUtils.smoothstep(p.remaining,0,.34):0;
+ const desired=clamp(pursuit+avoid+runout-edge,-maxCurve,maxCurve);
+ p.curvature=T.MathUtils.damp(p.curvature,desired,8+skill*6,dt);
+ const cmd=p.commands;
+ cmd.steer=clamp(Math.atan(p.curvature*2.96)/.35,-1,1);
+ cmd.limit=baseSpeed*pace*(1+p.paceVariance);
+ const severity=Math.max(Math.abs(bend),Math.abs(far)*(1-.25*p.aggression));
+ let target=cmd.limit*(1-clamp((severity-.07)*(.96-.56*skill),0,.49))+c.slip;
+ if(p.state==='late')target=cmd.limit;
+ if(p.state==='wide'||p.state==='recovering')target*=p.state==='wide'?.69:.86;
+ const blocked=leader&&closest<7.5+Math.max(0,closing)*.34;
+ if(blocked)target=Math.min(target,Math.max(0,leader.v-2));
+ cmd.boost=p.burst>0&&!blocked;
+ cmd.gas=c.v<target||cmd.boost;
+ cmd.brake=!cmd.boost&&c.v>target+1.4+2*p.aggression;
+ return cmd
+}
+
+function advanceRival(c,track,dt){
+ const p=c.driver;
+ // Integrate yaw relative to the changing road tangent. Account for the
+ // shorter arc on inside lanes and retain lateral impulses from collisions.
+ const road=track.curvatureAt(c.s);
+ const stride=clamp(1-road*c.x,.62,1.48);
+ const speed=c.v*Math.cos(p.heading)/stride;
+ const mismatch=c.lateral-p.lastLateral;
+ const impact=clamp(mismatch/Math.max(14,c.v),-.18,.18);
+ p.heading=clamp(p.heading+impact+(c.v*p.curvature-speed*road)*dt,-.42,.42);
+ c.lateral=c.v*Math.sin(p.heading);
+ c.s+=speed*dt;c.x+=c.lateral*dt;p.travel+=c.v*dt;
+ if(Math.abs(c.x)>botLimit){
+  const side=Math.sign(c.x);
+  c.x=side*botLimit;p.heading=-side*.045;
+  c.lateral=c.v*Math.sin(p.heading);p.curvature=-side*.009
+ }
+ p.lastLateral=c.lateral;
+}
 export function drive(c,input,cars,track,d,dt){
  const ai=c.index!==0;
- const {gas,brake,steer,boost,drift,limit=baseSpeed}=ai?rival(c,cars,track,d,dt):input;
- const bend=track.bendAt(c.s);
+ if(ai){
+  if(!c.driver)c.driver=driver(c,d);
+  const hold=Math.min(c.driver.waiting,dt);
+  c.driver.waiting-=hold;dt-=hold;
+  if(dt<=0)return 0
+ }
+ const {gas,brake,steer,boost,drift,limit=baseSpeed}=ai?rival(c,cars,track,dt):input;
  c.contact=Math.max(0,c.contact-dt);c.boost=Math.max(0,c.boost-dt);
  const local=c.s%track.length;
  if(Math.abs(c.x)<2.38&&pads.some(u=>local>=u*track.length&&local<u*track.length+9))c.boost=1.04;
@@ -386,7 +506,7 @@ export function drive(c,input,cars,track,d,dt){
  if(nitro)c.fuel=Math.max(0,c.fuel-27*dt);
  if(!c.fuel)c.nitroOn=false;
  c.throttle=!!gas;c.braking=!!brake;
- const thrust=gas?(ai?1.5*[15,19,23,25,27][d]:24):0;
+ const thrust=gas?(ai?c.driver.tier.thrust:24):0;
  const drag=3+c.v*.102+(Math.abs(c.x)>16.5?Math.min(17,c.v*.49):0);
  const acceleration=thrust+(c.turbo?(d===4?42:35):0)+c.slip-drag-(brake?39:0)-(c.drift?5:0);
  const top=limit+c.slip+(c.turbo?(d===4?34:25):0);
@@ -394,12 +514,13 @@ export function drive(c,input,cars,track,d,dt){
  if(c.v>top)c.v=Math.max(top,c.v-(Math.max(0,acceleration)+21)*dt);
  c.pitch=T.MathUtils.damp(c.pitch,brake?.043:gas?-.014:0,7,dt);
  c.steer=T.MathUtils.damp(c.steer,clamp(steer,-1,1),12,dt);
- const assist=ai?0:[2.8,1.1,.18,.055,0][d]*Math.max(0,1-Math.abs(steer));
- const force=ai?0:bend*c.v*[.05,.16,.29,.37,.46][d];
+ if(ai){advanceRival(c,track,dt);return 0}
+ const assist=[2.8,1.1,.18,.055,0][d]*Math.max(0,1-Math.abs(steer));
+ const force=track.bendAt(c.s)*c.v*[.05,.16,.29,.37,.46][d];
  const lateral=steer*Math.min(c.v*.7,c.drift?16:12)+force-assist*c.x;
  c.lateral=T.MathUtils.damp(c.lateral,clamp(lateral,-c.v,c.v),c.drift?(d>=3?3:4.6):9,dt);
  c.s+=c.v*dt;c.x+=c.lateral*dt;
- if(Math.abs(c.x)>16.58){
+ if(Math.abs(c.x)>wallLimit){
   const side=Math.sign(c.x),impact=Math.abs(c.lateral);
   c.x=side*16.52;c.lateral=-side*Math.max(3,impact*.56);
   c.v*=1-Math.min(.125,impact*.009);
@@ -421,7 +542,9 @@ export function bump(a,b,length){
   return closing
  }
  const [right,left]=dx>0?[a,b]:[b,a];
- const center=clamp((a.x+b.x)*.5,-15.36,15.36);
+ const low=-(left.index?botLimit:wallLimit)+1.22;
+ const high=(right.index?botLimit:wallLimit)-1.22;
+ const center=clamp((a.x+b.x)*.5,low,high);
  right.x=center+1.22;left.x=center-1.22;
  const closing=Math.max(0,left.lateral-right.lateral);
  right.lateral+=closing*.76;left.lateral-=closing*.76;
@@ -429,7 +552,8 @@ export function bump(a,b,length){
 }
 
 // Physics uses unwrapped metres. Only the position on the circuit wraps.
-export function startTiming(c,length){
+export function startTiming(c,length,d=data.difficulty){
+ if(c.index)c.driver=driver(c,d);
  c.t=c.s/length;
  c.completedLaps=0;c.currentLap=1;c.sector=0;c.progress=c.t;
  c.lapStart=0;c.bestLap=Infinity;c.finishTime=Infinity;

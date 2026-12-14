@@ -3,6 +3,11 @@ import * as T from 'three';
 import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=6';
 export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon'];
 export const pads=[.09,.28,.49,.68,.86];
+export const halfWidth=17.5;
+export const startingGrid=Array.from({length:12},(_,index)=>{
+ const column=index%4;
+ return {x:[-3.3,3.3,-9.9,9.9][column],s:10*Math.floor(index/4)+[0,2.4,1.2,3.6][column]}
+});
 const V=T.Vector3,C=T.Color,TAU=Math.PI*2;
 const palettes=[
  [0x3686dc,0xffefd2,0xadc9dd,0xffe2ba,0x639048],
@@ -65,9 +70,32 @@ export function buildTrack(id,q,tier=2){
  for(const node of nodes)node.multiplyScalar(scale);
  curve.updateArcLengths();
  const N=Math.ceil(length/1.7);
- const samples=curve.getSpacedPoints(N);samples.pop();
+ // Blend an 85 m straight into both approaches, then restore even arc spacing.
+ const guide=curve.getSpacedPoints(N);guide.pop();
+ const origin=guide[0].clone(),direction=curve.getTangentAt(12/length);
+ for(let i=0;i<N;i++){
+  const s=(i>N/2?i-N:i)*length/N;
+  const distance=Math.max(0,-22-s,s-63);
+  if(distance>=142)continue;
+  const straight=origin.clone().addScaledVector(direction,s);
+  guide[i].lerp(straight,1-T.MathUtils.smootherstep(distance,0,142))
+ }
+ const route=new T.CatmullRomCurve3(guide,true);route.arcLengthDivisions=N*3;
+ const correction=length/route.getLength();
+ for(const p of guide)p.multiplyScalar(correction);
+ route.updateArcLengths();
+ const samples=route.getSpacedPoints(N);samples.pop();
  const point=i=>samples[(i%N+N)%N];
  const tangent=samples.map((_,i)=>point(i+1).clone().sub(point(i-1)).normalize());
+ // Signed change of heading per metre, positive toward frame.side.
+ const curvature=tangent.map((_,i)=>{
+  const a=tangent[(i+N-1)%N],b=tangent[(i+1)%N];
+  return Math.atan2(a.x*b.z-a.z*b.x,a.x*b.x+a.z*b.z)*N/(2*length)
+ });
+ function curvatureAt(s){
+  const a=T.MathUtils.euclideanModulo(s/length,1)*N,i=Math.floor(a);
+  return T.MathUtils.lerp(curvature[i%N],curvature[(i+1)%N],a-i)
+ }
  const turns=tangent.map((f,i)=>{
   const b=tangent[(i+11)%N],a=tangent[(i+N-6)%N];return b.x*a.z-a.x*b.z
  });
@@ -169,7 +197,7 @@ export function buildTrack(id,q,tier=2){
  // Vertex pairs follow the bank at both edges, including lane markings.
  function strip(x1,x2,h1,h2,color,show=()=>true,props={}){
   const terrain=Math.abs(x1)>=7&&x1!==x2,edge=Math.abs(x1)>5;
-  if(edge){x1+=Math.sign(x1)*10.5;x2+=Math.sign(x2)*10.5}
+  if(edge){x1+=Math.sign(x1)*(halfWidth-7);x2+=Math.sign(x2)*(halfWidth-7)}
   if(x2<x1){[x1,x2]=[x2,x1];[h1,h2]=[h2,h1]}
   if(!terrain&&x1!==x2&&h1>0)props={...(h1===.035?curb:marking),...props};
   const key=props.bumpMap||props.emissive||'terrain';
@@ -351,6 +379,14 @@ export function buildTrack(id,q,tier=2){
   const r=frame(length*u+k*1.6);
   inst('glow',0x15eeff,r.at(s*.99,.074),[2.27,.065,.47],Math.atan2(r.f.x,r.f.z)+s*.42,-Math.asin(r.f.y),-r.bank)
  }
+ for(const slot of startingGrid){
+  const r=frame(slot.s+2.85),yaw=Math.atan2(r.f.x,r.f.z),pitch=-Math.asin(r.f.y);
+  inst('box',0xf0f6ff,r.at(slot.x,.028),[3.65,.015,.16],yaw,pitch);
+  for(const side of [-1,1]){
+   const p=r.at(slot.x+side*1.76,.028).addScaledVector(r.f,-.72);
+   inst('box',0xf0f6ff,p,[.13,.015,1.52],yaw,pitch)
+  }
+ }
  for(let i=-17;i<17;i++)for(let j=0;j<2;j++){
   const r=frame(j-.5);
   inst('box',(i+j)%2?0xffffff:0x121522,r.at(i+.5,.05),[1,.04,1],Math.atan2(r.f.x,r.f.z),-Math.asin(r.f.y),-r.bank)
@@ -454,7 +490,7 @@ export function buildTrack(id,q,tier=2){
   life(p,clock.value);
   dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
  }
- return {scene,frame,bendAt,length,update,night,samples,lighting:{top,bottom,sun,night}}
+ return {scene,frame,bendAt,curvatureAt,length,update,night,samples,lighting:{top,bottom,sun,night}}
 }
 export function dispose(root){
  const resources=new Set();
