@@ -204,3 +204,47 @@ export function reflections(renderer,scene,{top,bottom,sun,night}){
   scene.environment=target.texture;scene.userData.reflections=target
  }finally{source.dispose();generator.dispose()}
 }
+
+export function orbitalSky(clock){
+ return new T.ShaderMaterial({
+  side:T.BackSide,depthWrite:false,uniforms:{clock},
+  vertexShader:`varying vec3 ray;
+   void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 ray;uniform float clock;
+   float hash(vec3 p){
+    p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+   }
+   void main(){
+    vec3 d=normalize(ray);
+    float band=d.y+.31*d.x+.14*sin(d.z*7.);
+    float dust=sin(d.x*25.+sin(d.z*13.))+sin(d.y*32.+d.z*12.);
+    vec3 color=vec3(.004,.003,.03)+mix(vec3(.3,.02,.49),vec3(.012,.24,.59),.5+.5*d.x)
+      *exp(-abs(band+.035*dust)*6.)*(.65+.17*dust);
+    for(int i=0;i<2;i++){
+     vec3 p=d*(95.+float(i)*101.);
+     float h=hash(floor(p));
+     float star=1.-smoothstep(.02,.22,length(fract(p)-.5));
+     color+=step(.89,h)*star*(1.6+.45*sin(h*99.+clock*2.))*vec3(.87,.94,1.);
+    }
+    gl_FragColor=vec4(color,1.);
+   `+output
+ })
+}
+export function prismRoad(clock,density){
+ return new T.ShaderMaterial({
+  side:T.DoubleSide,uniforms:{clock,density:{value:density}},
+  vertexShader:`varying vec2 lane;varying float depth;
+   void main(){lane=uv;vec4 v=modelViewMatrix*vec4(position,1.);depth=-v.z;gl_Position=projectionMatrix*v;}`,
+  fragmentShader:`uniform float clock,density;varying vec2 lane;varying float depth;
+   void main(){
+    float hue=lane.x*.179+sin(lane.y*.017-clock*.65)+clock*.29;
+    vec3 rgb=.5+.5*cos(hue+vec3(0.,4.189,2.094));
+    vec2 cell=lane/vec2(4.25,6.);
+    vec2 line=abs(fract(cell+.5)-.5)/max(fwidth(cell),vec2(.006));
+    float grid=(1.-smoothstep(.28,1.18,min(line.x,line.y)))*(1.-smoothstep(60.,220.,depth));
+    float pulse=pow(.5+.5*cos(.22*lane.y-clock*4.),18.);
+    vec3 color=.028+rgb*rgb*(.68+.24*pulse)+grid*vec3(.35,.42,.62);
+    gl_FragColor=vec4(mix(vec3(.008,.005,.04),color,exp(-density*density*depth*depth)),1.);
+   `+output
+ })
+}

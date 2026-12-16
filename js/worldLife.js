@@ -14,7 +14,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
   const matrix=new T.Matrix4().makeRotationFromEuler(rot).setPosition(p);
   function block(type,c,x,y,z,w,b,d,turn=0,pitch=0,roll=0){
    const position=new T.Vector3(x,y,z).applyMatrix4(matrix);
-   inst(type,c,position,[w,b,d],rot.y+turn,rot.x+pitch,rot.z+roll)
+   inst(type,c,position,[w,b,d],rot.y+turn,rot.x+pitch,rot.z+roll,!offset||!level)
   }
   function motion(x,y,z,draw,angle=0){
    const anchor=new T.Matrix4().makeRotationY(angle).setPosition(x,y,z).premultiply(matrix);
@@ -48,7 +48,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
  for(let j=0;j<sections;j++){
   const u=(j+.31)/sections;
   if(id===0&&(row(u).width<13||u>.2&&u<.26||u>.602&&u<.676)||id===3&&u>.3&&u<.4)continue;
-  const s=j%2?-1:1,deck=site(row(u),s*20.55,.52),floor=id===2?steel:wood;
+  const s=j%2?-1:1,deck=site(row(u),s*23.2,.52),floor=id===2?steel:wood;
   deck.block('box',floor,0,-.42,0,4.1,.84,19);
   for(let k=-1;k<=1;k+=2){
    deck.block('box',floor,0,-2,k*8,3.4,3.6,.48);
@@ -78,7 +78,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
    block('glow',id===2?cyan:0xffba4d,0,12.52,s*5.4,116,.12,.56);
    for(let i=0;i<12;i++){
     const a=i*Math.PI/24;
-    block('box',id===0?0x908b82:steel,s*22*Math.cos(a),10*Math.sin(a),0,1.9,2.72,10.24,0,0,s*a)
+    block('box',id===0?0x908b82:steel,s*28*Math.cos(a),11*Math.sin(a),0,1.9,2.72,10.24,0,0,s*a)
    }
   }
   block('box',0x687385,0,11.08,0,116,1.19,11)
@@ -88,6 +88,11 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
   if(id===0&&(r.width<14||u>.61&&u<.668))continue;
   const {block:b,motion}=site(r,26,0,true);
   if(id===0){
+   b('box',steel,2,7,2,1,4,1);
+   for(const k of [-1,1]){
+    b('box',wood,k*4.23,2,-5.14,.4,7,.4);
+    b('box',wood,k*2.52,6.16,-6,6.28,.36,.38,0,0,-k*.478)
+   }
    b('box',wood,0,1.1,0,9,9,10);
    for(let k=-1;k<=1;k+=2){
     b('box',0x612b24,k*2.52,6.4,0,6.22,.54,12,0,0,-k*.478);
@@ -104,6 +109,11 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
     })
    }
   }else if(id===1){
+   for(const k of [-1,1]){
+    b('windows',0x84caff,5.03,2,k*2.6,.12,2.5,4.9);
+    b('box',white,5.21,2,k*5,.28,4,.28);
+    b('box',0x7bbacd,k*2,5.39,0,2,.47,6)
+   }
    b('box',0xffd194,0,1.34,0,10,7,12);b('box',0x2ba5a5,0,5,0,12,.46,14);
    for(let n=-2;n<=2;n++){
     b('box',n%2?red:white,5.7,3.76,n*2,2.9,.26,2,0,0,-.27);
@@ -138,6 +148,13 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
    b('box',0xd8b581,0,1,0,10,7,12);
    b('box',white,0,5,0,12,1,14);b('glow',red,0,5.04,0,12.16,.344,14.16);
    b('sign',white,0,7,-4,8,2,.3);
+   b('windows',0x66a8b2,5.06,2,0,.14,3,10);
+   b('box',red,5.9,3.68,0,2.8,.28,11,0,0,-.24);
+   for(const k of [-1,1]){
+    b('box',steel,k*2,6,2,2.5,1.2,3);
+    b('grate',white,k*2,6.64,2,2.1,.12,2.6);
+    b('box',wood,6.8,1.2,k*5,.24,4.6,.24)
+   }
    for(const k of [-1,1]){
     b('box',red,4*k,.5,-10,1.21,2.8,1);
     for(const n of [-1,1])b('box',wood,k*2,4,14+n*2,.436,15,.43)
@@ -175,10 +192,8 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
  if(id===3){
   for(let i=0;i<last;i++){
    const u=i/last;
-   if(u<.311||u>=.386)continue
+   if(u<.311||u>=.386)continue;
    const b=site(rows[i],0).block;
-   b('box',steel,0,-.69,0,37,1.34,2.1);
-
    for(const s of [-1,1]){
     const phase=(u-.311)/.075*3,h=6+20*(2*(phase%1)-1)**2;
     b('box',red,s*18.36,h,0,.5,.59,2.4);
@@ -207,7 +222,7 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
  return (eye,t)=>{crowd(eye,t);if(traffic)traffic(t)}
 }
 
-function animate(scene,motions){
+function animate(scene,motions,range=180){
  const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),3072);
  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.setColorAt(0,new T.Color());
  mesh.instanceColor.setUsage(T.DynamicDrawUsage);mesh.frustumCulled=false;scene.add(mesh);
@@ -221,7 +236,7 @@ function animate(scene,motions){
  return (eye,t)=>{
   count=0;
   for(const node of motions){
-   if(eye.distanceToSquared(node.center)>180*180)continue;
+   if(eye.distanceToSquared(node.center)>range*range)continue;
    base=node.anchor;node.draw(t,part)
   }
   mesh.count=count;
@@ -232,12 +247,13 @@ function animate(scene,motions){
 }
 
 // Three traffic levels share a continuous closed route and four GPU pools.
-function airTraffic(scene,frame,length){
- const count=108,dummy=new T.Object3D(),row=frame(0),tint=new T.Color();
+function airTraffic(scene,frame,length,orbital=false){
+ const count=orbital?36:108,dummy=new T.Object3D(),row=frame(0),tint=new T.Color();
  function pool(g,mat,n){
   const mesh=new T.InstancedMesh(g,mat,n);
   mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);return mesh
  }
+ const wings=orbital?pool(new T.BoxGeometry(),new T.MeshStandardMaterial({color:0x9faeff,metalness:.52}),count*2):null;
  const hull=pool(new T.SphereGeometry(1,9,5),new T.MeshStandardMaterial({metalness:.67,roughness:.24}),count);
  const glass=pool(new T.SphereGeometry(1,8,4),new T.MeshStandardMaterial({color:0x081841,metalness:.72,roughness:.1}),count);
  const jets=pool(new T.SphereGeometry(1,6,3),new T.MeshBasicMaterial(),count*2);
@@ -250,24 +266,168 @@ function airTraffic(scene,frame,length){
   for(let j=0;j<2;j++){jets.setColorAt(i*2+j,tint);trails.setColorAt(i*2+j,tint)}
  }
  const anchor=new T.Matrix4(),rotation=new T.Euler(),point=new T.Vector3();
- function part(mesh,index,x,y,z,w,h,d){
+ function part(mesh,index,x,y,z,w,h,d,yaw=0){
+  dummy.rotation.y=yaw;
   dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.updateMatrix();
   mesh.setMatrixAt(index,dummy.matrix.premultiply(anchor))
  }
  return t=>{
   for(let i=0;i<count;i++){
    const lane=i%3,dir=lane===1?-1:1;
-   frame((i+.22*Math.sin(i))*length/count+dir*(26+lane*10)*t,row);
+   frame((i+.22*Math.sin(i))*length/count+dir*(orbital?58+lane*18:26+lane*10)*t,row);
    rotation.set(-Math.asin(row.f.y),Math.atan2(row.f.x,row.f.z),-row.bank,'YXZ');
-   row.at((lane-1)*10+2*Math.sin(i*37),20+7*lane+Math.sin(i+t),point);
+   if(orbital){
+    rotation.z=0;
+    point.copy(row.p).addScaledVector(row.side,(lane-1)*42).setY(row.p.y+37+10*Math.sin(i+t*.41))
+   }else row.at((lane-1)*10+2*Math.sin(i*37),20+7*lane+Math.sin(i+t),point);
    anchor.makeRotationFromEuler(rotation).setPosition(point);
    part(hull,i,0,0,0,1.68,.51,3.5);part(glass,i,0,.39,dir*.14,1.04,.54,1.94);
    for(let j=0;j<2;j++){
     const x=j?1.08:-1.08;
+    if(wings)part(wings,i*2+j,2.3*x,0,-dir,4.8,.21,1.68,dir*x*.49);
     part(jets,i*2+j,x,-.03,-dir*2.44,.34,.26,.64);
-    part(trails,i*2+j,x,-.03,-dir*5.56,.205,.145,5.6)
+    part(trails,i*2+j,x,-.03,-dir*(orbital?9:5.56),.205,.145,orbital?13:5.6)
    }
   }
+  if(wings)wings.instanceMatrix.needsUpdate=true;
   hull.instanceMatrix.needsUpdate=glass.instanceMatrix.needsUpdate=jets.instanceMatrix.needsUpdate=trails.instanceMatrix.needsUpdate=true
  }
+}
+
+// Static bays share the circuit batches. Only moving parts upload transforms.
+export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
+ const motions=[],vents=[],orange=0xff831b,iron=0x212939;
+ if(space){
+  dome.renderOrder=-5;
+  const planet=new T.Mesh(new T.SphereGeometry(171,64,40),new T.ShaderMaterial({
+   vertexShader:`varying vec3 n;void main(){n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+   fragmentShader:`varying vec3 n;
+    void main(){
+     float y=n.y+.018*sin(n.x*17.+n.y*3.);
+     float bands=.48+.24*sin(y*22.)+.17*sin(y*45.)+.09*cos(y*164.);
+     vec3 col=mix(vec3(.24,.09,.56),vec3(1.,.57,.32),bands);
+     gl_FragColor=vec4(col*(.12+max(0.,dot(n,normalize(vec3(.75,.68,-.4))))),1.);
+     #include <colorspace_fragment>
+    }`
+  }));
+  planet.position.set(-226,184,650);planet.rotation.set(.24,0,.36);dome.add(planet);
+  for(const [a,b] of [[215,224],[229,283],[288,291]]){
+   const ring=new T.Mesh(new T.RingGeometry(a,b,128),new T.MeshBasicMaterial({
+    color:0xffc89a,side:T.DoubleSide,transparent:true,opacity:.54,depthWrite:false,fog:false
+   }));
+   ring.rotation.x=Math.PI/2;planet.add(ring)
+  }
+  const fly=airTraffic(scene,frame,length,true);
+  for(let s=0;s<length;s+=44){
+   const r=frame(s),yaw=Math.atan2(r.f.x,r.f.z);
+   for(let j=0;j<5;j++){
+    const p=r.at((rnd()<.5?-1:1)*(76+215*rnd()),rnd()*310-155),w=2+17*rnd()**3;
+    inst('rock',0x8477a0,p,[w,w*.77,w*.91],rnd()*tau)
+   }
+   for(const k of [-1,1]){
+    const beam=(x,y,w,h,roll)=>inst('box',steel,r.at(k*x,y),[w,h,1.4],yaw,-Math.asin(r.f.y),-r.bank+k*roll,true);
+    beam(10,-3.4,16,.82,.25);beam(17.9,1,.74,5,0);
+    if(s%264===0){
+     beam(23,4,1.3,32,0);beam(26,4,1.3,32,0);
+     for(let j=0;j<8;j++)beam(24.5,j*4-10,5,.55,j%2?.92:-.92);
+     inst('glow',cyan,r.at(k*24.5,20),[4.8,.67,2],yaw)
+    }
+    inst('glow',k===1?cyan:0xff54ef,r.at(k*18,3.6),[.9,.67,1.7],yaw,0,0,true)
+   }
+  }
+  return (eye,t)=>fly(t)
+ }
+ const bays=Math.round(length/28);
+ for(let i=0;i<bays;i++){
+  const r=frame(i*length/bays),yaw=Math.atan2(r.f.x,r.f.z);
+  const anchor=new T.Matrix4().makeRotationY(yaw).setPosition(r.p);
+  const box=(x,y,z,w,h,d,c=steel,type='box',roll=0)=>
+   inst(type,c,new T.Vector3(x,y,z).applyMatrix4(anchor),[w,h,d],yaw,0,roll,true);
+  const moving=draw=>motions.push({center:r.p,anchor,draw});
+  const k=i%2?1:-1;
+  for(const side of [-1,1]){
+   const x=side*22;
+   box(x,8,0,.55,25,1.8);
+   for(const z of [-1,1])box(x,8,z,1.35,25,.21,iron);
+   box(x*.79,16,0,13,.56,1,orange,'box',side*.78);
+   box(x,9,0,4,.49,30,steel,'grate');
+   for(let j=-2;j<=2;j++)box(side*20,9.9,j*6,.14,1.7,.14,orange);
+   box(side*20,10.7,0,.15,.14,30,orange);
+   box(side*19.8,8.62,0,.38,.28,8,0xff941c,'glow');
+   box(side*34,7,0,1,29,32,iron,'grate');
+   box(side*33,4,0,.32,.5,30,orange,'glow');
+   for(let j=-1;j<=1;j++){
+    const floor=frame((i+j/3)*length/bays);
+    inst('grate',iron,floor.at(-side*27,0),[14,2,10.2],Math.atan2(floor.f.x,floor.f.z),-Math.asin(floor.f.y),0,true)
+   }
+  }
+  box(0,20,0,46,1.1,1.3);
+  for(let j=-5;j<=5;j++)box(j*4,18.85,0,5,.24,.66,steel,'box',j%2?.58:-.58);
+  box(0,17.6,0,44,.35,.86);
+  if(i%3)box(0,21,0,44,.51,29,iron,'grate');
+  else{
+   box(0,20.65,0,14,.28,9,0xffdda6,'glow');
+   box(0,11,0,9,19,9,0xffda85,'shaft');
+   vents.push(...r.at(k*19.7,1).toArray());
+   box(-k*19.7,4,0,4,3,.26,white,'hazard')
+  }
+  const x=k*25;
+  switch(i%5){
+   case 0:
+    for(const z of [-4,4])box(x,6,z,.74,14,.74,white);
+    box(x,11,0,7,2,9,orange);box(x,1.6,0,7,.32,7,orange,'glow');
+    moving((t,part)=>{
+     const h=3.1+4*Math.abs(Math.sin(t*1.7+i));
+     part(steel,x,h+2,0,2,5,2);part(orange,x,h,0,7,2.5,7)
+    });break;
+   case 1:
+    moving((t,part)=>{
+     let a=x,b=1;
+     for(let j=0;j<3;j++){
+      const angle=[.36,1.42,2.62][j]+.45*Math.sin(t*1.6+i+j);
+      const dx=-k*3*Math.sin(angle),dy=3*Math.cos(angle);
+      part(iron,a,b,0,1.4,1.4,1.55);
+      part(orange,a+dx/2,b+dy/2,0,1,3,1,k*angle);
+      a+=dx;b+=dy
+     }
+     part(white,a,b,0,1.65,.56,1)
+    });break;
+   case 2:
+    box(x,6,0,2,2,2,orange);
+    moving((t,part)=>{
+     for(let j=0;j<10;j++){
+      const a=t*2.4+tau*j/10;
+      part(steel,x,6+3*Math.cos(a),3*Math.sin(a),.72,4.7,1.12,a)
+     }
+    });break;
+   case 3:
+    for(const z of [-3,3])box(0,14,z,45,.7,.7,orange);
+    moving((t,part)=>{
+     const a=15*Math.sin(t*.57+i);
+     part(orange,a,13,0,5,2,7);part(iron,a,11,0,.23,3,.23);part(orange,a,9.5,0,1.6,.63,.52)
+    });break;
+   case 4:
+    box(x,2,0,7,1,23,iron);
+    moving((t,part)=>{
+     for(let j=0;j<14;j++)part(j%4?steel:orange,x,2.6,((j*1.6+t*4)%22.4)-11.2,6,.36,1.38)
+    })
+  }
+ }
+ const g=new T.BufferGeometry(),seeds=[];
+ for(let i=0;i<vents.length;i+=3)for(let j=0;j<12;j++)seeds.push(vents[i],vents[i+1],vents[i+2]);
+ g.setAttribute('position',new T.Float32BufferAttribute(seeds,3));
+ const steam=new T.Points(g,new T.ShaderMaterial({
+  transparent:true,depthWrite:false,uniforms:{clock},
+  vertexShader:`uniform float clock;varying float alpha;
+   void main(){
+    float seed=float(gl_VertexID)*.618;
+    float age=fract(clock*.36+seed);
+    vec4 v=modelViewMatrix*vec4(position+vec3(age*sin(seed*57.),8.*age,age*cos(seed*31.)),1.);
+    gl_Position=projectionMatrix*v;gl_PointSize=clamp(1800.*(.3+age)/max(1.,-v.z),1.,150.);
+    alpha=.21*sin(age*3.14)*(1.-smoothstep(50.,210.,-v.z));
+   }`,
+  fragmentShader:`varying float alpha;void main(){gl_FragColor=vec4(1.,.85,.72,alpha*(1.-smoothstep(.02,.5,length(gl_PointCoord-.5))));}`
+ }));
+ scene.add(steam);
+ return animate(scene,motions,540)
 }

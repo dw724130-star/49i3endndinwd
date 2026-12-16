@@ -13,7 +13,7 @@ function lightPlane(map){
 }
 // Keep rain seed positions fixed in world space. Wrap the volume around the camera
 // in the vertex shader so movement has parallax without streaming a particle buffer.
-export function atmosphere({scene,wet,night,lighting},q){
+export function atmosphere({scene,wet,night,lighting,space,factory},q){
  const clock={value:0},speed={value:0},pixels={value:720};
  let rain,glare;
  if(wet){
@@ -51,7 +51,7 @@ export function atmosphere({scene,wet,night,lighting},q){
     }`
   });
   rain=new T.Points(g,mat);rain.frustumCulled=false;rain.renderOrder=6;scene.add(rain)
- }else{
+ }else if(!space&&!factory){
   const material=new T.SpriteMaterial({map:falloff(),transparent:true,depthWrite:false,
    color:0xffcd8b,blending:T.AdditiveBlending,fog:false});
   glare=new T.Sprite(material);glare.scale.setScalar(410);scene.add(glare)
@@ -90,6 +90,53 @@ export function atmosphere({scene,wet,night,lighting},q){
   }
  }
 }
+// Two connected strips per car, with a bounded ring of quads and GPU age fade.
+function skidTrails(scene,frame,capacity){
+ const geometry=new T.BufferGeometry(),clock={value:0},history=new WeakMap();
+ const points=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.DynamicDrawUsage);
+ const born=new T.BufferAttribute(new Float32Array(capacity*4),1).setUsage(T.DynamicDrawUsage);
+ const indices=[];
+ for(let i=0;i<capacity*4;i+=4)indices.push(i,i+1,i+2,i+2,i+1,i+3);
+ geometry.setIndex(indices);geometry.setAttribute('position',points);geometry.setAttribute('birth',born);
+ const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
+  uniforms:{clock},transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
+  side:T.DoubleSide,
+  vertexShader:`attribute float birth;uniform float clock;varying float alpha;
+   void main(){
+    alpha=.68*(1.-smoothstep(3.,8.,clock-birth));
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`varying float alpha;void main(){gl_FragColor=vec4(.023,.018,.029,alpha);}`
+ }));
+ mesh.frustumCulled=false;mesh.renderOrder=-1;scene.add(mesh);
+ const r=frame(0),point=new V(),axis=new V();
+ let slot=0;
+ return (c,time,active)=>{
+  clock.value=time;
+  let last=history.get(c);
+  if(!active){if(last)last.time=-Infinity;return}
+  if(!last){
+   last={edges:Array.from({length:4},()=>new V()),time:-Infinity,s:0};history.set(c,last)
+  }
+  const join=time-last.time<.16&&Math.abs(c.s-last.s)<11;
+  if(join&&Math.abs(c.s-last.s)<.5)return;
+  frame(c.s-1.46,r);
+  const rear=c.x-1.46*axis.set(0,0,1).applyQuaternion(c.root.quaternion).dot(r.side);
+  for(let i=0;i<4;i++){
+   const x=rear+(i<2?-.94:.94)+(i%2?.125:-.125);
+   r.at(x,.024,point);
+   if(join){
+    const v=slot*4+i%2;
+    last.edges[i].toArray(points.array,3*v);point.toArray(points.array,3*(v+2));
+    born.setX(v,last.time);born.setX(v+2,time);
+    if(i%2)slot=(slot+1)%capacity
+   }
+   last.edges[i].copy(point)
+  }
+  last.s=c.s;last.time=time;
+  if(join)points.needsUpdate=born.needsUpdate=true
+ }
+}
 export function effects({scene,frame,length,wet,sheltered},q){
  const count=[240,510,960][q],coins=[];
  const pool=Array.from({length:count},()=>({p:new V(),v:new V(),life:0}));
@@ -100,7 +147,7 @@ export function effects({scene,frame,length,wet,sheltered},q){
   for(let i=0;i<n;i++)b.setMatrixAt(i,zero);scene.add(b);return b
  }
  const dust=batch(new T.IcosahedronGeometry(.5),new T.MeshBasicMaterial({transparent:true,opacity:.8,depthWrite:false}),count);
- const skid=batch(new T.BoxGeometry(.23,.014,1),new T.MeshBasicMaterial({color:0x131118}),count);
+ const skid=skidTrails(scene,frame,[960,1600,2400][q]);
  const metal=(color,emissive)=>new T.MeshStandardMaterial({color,emissive,metalness:.9,roughness:.18});
  const profile=[[.355,-.06],[.38,-.088],[.445,-.088],[.49,-.045],[.49,.045],[.445,.088],[.38,.088],[.355,.06],[.355,-.06]];
  const rim=batch(new T.LatheGeometry(profile.map(([x,y])=>new T.Vector2(x,y)),32).rotateX(Math.PI/2),metal(0xffd03a,0x8a4904),72);
@@ -120,7 +167,7 @@ export function effects({scene,frame,length,wet,sheltered},q){
   const r=frame(s);
   coins.push({s,x,p:r.at(x,1),floor:r.at(x,.082),yaw:Math.atan2(r.f.x,r.f.z),up:r.up})
  }
- let cursor=0,mark=0;
+ let cursor=0;
  function spawn(p,color,size,life,speed,gravity){
   const item=pool[cursor];
   item.p.copy(p);item.v.set(R()-.5,R(),R()-.5).multiplyScalar(speed);
@@ -133,7 +180,16 @@ export function effects({scene,frame,length,wet,sheltered},q){
  }
  // Tire mist and smoke use one soft billboard pool, independent of pickup sparks.
  const vaporCount=[112,210,340][q],vapor=batch(new T.PlaneGeometry(1,1),
-  new T.MeshBasicMaterial({map:falloff(),transparent:true,opacity:.27,depthWrite:false,blending:T.AdditiveBlending}),vaporCount);
+  new T.MeshBasicMaterial({map:falloff(),transparent:true,depthWrite:false}),vaporCount);
+ const opacity=new T.InstancedBufferAttribute(new Float32Array(vaporCount),1).setUsage(T.DynamicDrawUsage);
+ vapor.geometry.setAttribute('fade',opacity);
+ vapor.material.onBeforeCompile=shader=>{
+  shader.vertexShader='attribute float fade;varying float alphaFade;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+   '#include <begin_vertex>\n alphaFade=fade;');
+  shader.fragmentShader='varying float alphaFade;\n'+shader.fragmentShader.replace('#include <color_fragment>',
+   '#include <color_fragment>\n diffuseColor.a*=alphaFade;')
+ };
+
  const plumes=Array.from({length:vaporCount},()=>({p:new V(),life:0}));
  const flame=batch(new T.ConeGeometry(1,1,8).rotateX(-Math.PI/2),new T.MeshBasicMaterial({
   transparent:true,depthWrite:false,blending:T.AdditiveBlending}),96);
@@ -141,20 +197,36 @@ export function effects({scene,frame,length,wet,sheltered},q){
  const gears=[0,14,27,41,56,72,91,121];
  let nozzle=0,tail=0;
  const facing=new V(),aim=new V(),viewRotation=new T.Quaternion();
+ for(const b of [vapor,dust,flame]){
+  b.setColorAt(0,tint);b.instanceMatrix.setUsage(T.DynamicDrawUsage);b.instanceColor.setUsage(T.DynamicDrawUsage)
+ }
+ function puff(position,side,color,size,life,alpha){
+  const p=plumes[tail];tail=(tail+1)%vaporCount;
+  p.p.copy(position);p.life=p.max=life*(.8+.4*R());
+  p.color=color;p.alpha=alpha;p.size=size;p.rise=.86+R();
+  p.wind=side*(.3+.8*R());p.spin=R()*6.28
+ }
  function trail(c,dt,time,camera){
   if(!dt)return;
   const dist=c.root.position.distanceToSquared(camera.position);
+  const angle=Math.abs(Math.atan2(c.lateral,Math.max(1,c.v)));
+  const sliding=c.air<.04&&c.v>12&&(angle>.23||c.drift&&angle>.075);
+  const braking=c.air<.04&&c.braking&&c.v>23;
+  c.slideTime=sliding?(c.slideTime||0)+dt:0;
+  skid(c,time,sliding||braking);
   if(c.index&&aim.subVectors(c.root.position,camera.position).dot(camera.getWorldDirection(facing))< -3)return;
   viewRotation.copy(camera.quaternion);
   const local=(x,y,z)=>scratch.set(x,y,z).applyQuaternion(c.root.quaternion).add(c.root.position);
   c.gear??=0;c.pop=Math.max(0,(c.pop||0)-dt);
+  if(c.mini>0&&!c.wasMini||c.burning&&!c.wasBurning)c.pop=.19;
+  c.wasMini=c.mini>0;c.wasBurning=c.burning;
   if(c.gear<6&&c.v>gears[c.gear+1]){c.gear++;if(c.throttle)c.pop=.115}
   if(c.gear>0&&c.v<gears[c.gear]-2)c.gear--;
   const spray=wet&&c.v>24&&!sheltered(c.s);
   const gravel=Math.abs(c.x)>c.edge-.14&&c.v>5;
   for(const side of [-1,1]){
    if(c.turbo||c.pop>0){
-    const length=(c.turbo?.86:.38)*(.7+R()*.52);
+    const length=(c.pop>0&&c.turbo?1.52:c.turbo?.86:.38)*(.7+R()*.52);
     for(const k of [-1,1])for(let layer=0;layer<2;layer++){
      const extent=layer?length*.54:length,radius=layer?.046:.082;
      dummy.position.copy(local(side*(c.exhaust+k*.091),.372+c.lift,-2.46-extent*.5));
@@ -163,22 +235,24 @@ export function effects({scene,frame,length,wet,sheltered},q){
      flame.setColorAt(nozzle++,layer?core:c.turbo?blue:hot)
     }
    }
-   if(c.air<.04&&(spray||c.drift||gravel)&&dist<105*105&&(!c.index||dist<45*45||R()<.27)){
-    const density=c.drift?3:1;
+   if(c.air<.04&&(spray||sliding||gravel||braking)&&dist<105*105&&(!c.index||dist<45*45||R()<.27)){
+    const thick=sliding||braking,density=thick?2:1;
     for(let j=0;j<density;j++){
-     const puff=plumes[tail];tail=(tail+1)%vaporCount;
-     puff.p.copy(local(side*.95,.16,-1.56+j*c.v*dt/density));
-     puff.life=puff.max=(c.drift?.69:.38)*(.78+.4*R());
-     puff.size=c.drift?1.58:spray?1.05:.69;
-     puff.rise=(spray?1.58:1.04)*(.7+R()*.54);
-     puff.wind=side*(.37+R()*.82);puff.stretch=spray?1.64:1.17;
-     puff.color=c.drift?0xb1b7c5:spray?0xb8d7df:0xb87648
+     puff(local(side*.95,.17,-1.56-j*c.v*dt/density),side,
+      thick?0xd6d8de:spray?0xb8d7df:0xb87648,thick?2.35:1.16,thick?.96:.42,thick?.56:.24)
     }
    }
-   if(c.drift&&c.air<.04){
-    dummy.position.copy(local(side,.026,-1.46));dummy.quaternion.copy(c.root.quaternion);
-    dummy.scale.set(1,1,c.v*dt+.25);dummy.updateMatrix();
-    skid.setMatrixAt(mark,dummy.matrix);mark=(mark+1)%count;skid.instanceMatrix.needsUpdate=true
+   if(sliding&&c.slideTime>.18&&dist<75*75){
+    const rate=Math.min(1,angle*3+.2)*Math.min(1,c.slideTime);
+    for(let j=R();j<dt*105*rate;j++){
+     const spark=spawn(local(side*.94,.22,-1.57),R()<.5?hot:core,.048+R()*.096,.19+R()*.26,4,14);
+     spark.v.addScaledVector(c.root.getWorldDirection(direction),-7-R()*6)
+    }
+   }
+   if(c.pop>0||c.burning&&R()<.37){
+    const p=local(side*c.exhaust,.39+c.lift,-2.7);
+    puff(p,side,0xffc189,.94,.47,.34);
+    spawn(p,hot,.085,.26,3,8).v.addScaledVector(c.root.getWorldDirection(direction),-10)
    }
   }
  }
@@ -188,12 +262,14 @@ export function effects({scene,frame,length,wet,sheltered},q){
   let n=0;
   for(const p of plumes){
    if(p.life<=0||(p.life-=dt)<=0)continue;
-   const age=1-p.life/p.max,size=p.size*(.32+Math.sin(age*2.6));
-   p.p.y+=dt*p.rise;p.p.x+=dt*p.wind;
-   dummy.position.copy(p.p);dummy.quaternion.copy(viewRotation);
-   dummy.scale.set(size*p.stretch,size,1);dummy.updateMatrix();
-   vapor.setMatrixAt(n,dummy.matrix);vapor.setColorAt(n++,tint.setHex(p.color).multiplyScalar((1-age)**2))
+   const age=1-p.life/p.max,size=p.size*(.26+1.22*(1-(1-age)**2));
+   p.p.y+=dt*p.rise;p.p.x+=dt*(p.wind+.63*Math.sin(age*7+p.spin));p.p.z+=dt*Math.cos(age*6+p.spin);
+   dummy.position.copy(p.p);dummy.quaternion.copy(viewRotation);dummy.rotateZ(p.spin+p.wind*age);
+   dummy.scale.set(size*1.22,size,1);dummy.updateMatrix();
+   opacity.setX(n,p.alpha*(1-T.MathUtils.smoothstep(age,.04,1)));
+   vapor.setMatrixAt(n,dummy.matrix);vapor.setColorAt(n++,tint.setHex(p.color))
   }
+  opacity.needsUpdate=true;
   vapor.count=n;
   if(n)vapor.instanceMatrix.needsUpdate=vapor.instanceColor.needsUpdate=true
  }

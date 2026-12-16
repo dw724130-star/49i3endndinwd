@@ -319,3 +319,26 @@ main.shopping{background:linear-gradient(#020713f5,transparent 38%,transparent 6
  #items button{flex-basis:116px}
  #ratings>div{gap:.23em .4em}
 }
+
+#items em{padding:.25em .75em;color:var(--silver);font:700 .84em Arial,sans-serif;letter-spacing:.06em}
+#items [aria-pressed=true] em{color:#d5f7ff}
+#payout{padding:12px 16px;background:#071521cc;border:1px solid #9fe5ff38;border-radius:12px}
+#payout h3{margin:0 0 7px;font-size:12px;font-style:italic;letter-spacing:.1em;text-transform:uppercase;color:var(--lime)}
+#payout dl{margin:0}
+#payout dl div{display:flex;gap:6px;justify-content:space-between;align-items:center;padding:3px 0}
+#payout dt{color:#d5e4ee;letter-spacing:0;text-transform:none;font-size:13px}
+#payout small{display:inline-block;font-size:11px;color:#93e7fa;margin-left:4px}
+#payout dd{margin:0;font-size:15px}
+#payout .total{margin-top:6px;border-top:1px solid #acc6dc33;padding-top:9px}
+#payout .total dt{font-size:14px;text-transform:uppercase;font-weight:900;letter-spacing:.06em}
+#payout .total dd{font-size:21px;color:var(--lime)}
+#payout svg{width:20px;height:20px}
+#payout:not([hidden])+#podium{max-height:clamp(90px,100dvh - 510px,28dvh)}
+@media(max-height:560px) and (orientation:landscape){
+ #summary[open]:has(#payout:not([hidden])){display:grid;grid-template-columns:1.1fr 1fr;column-gap:14px}
+ #summary[open]:has(#payout:not([hidden])) :is(.eyebrow,.actions){grid-column:1/-1}
+ #summary[open]:has(#payout:not([hidden])) #details{align-self:center}
+ #payout{padding:9px}
+ #payout:not([hidden])+#podium{max-height:150px;margin:0}
+ #items em{padding-block:.08em}
+}

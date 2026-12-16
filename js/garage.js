@@ -1,7 +1,7 @@
 import * as T from 'three';
-import {car} from './vehicles.js?v=11';
+import {car} from './vehicles.js?v=13';
 import {data,lineup,save,specs,owned,equipCar} from './storage.js';
-import {dispose} from './environments.js?v=11';
+import {dispose} from './environments.js?v=13';
 
 const $=id=>document.getElementById(id);
 const palette=[0xff2336,0x157aff,0x1ece64,0xff550b,0xf3f7ff,0x262b34,0xffbd15,0x9639ff,0x10d9dc];
@@ -95,7 +95,7 @@ export function showroom(renderer,symbol,icon){
  row.replaceChildren();
  for(const m of lineup){
   const b=document.createElement('button');
-  b.innerHTML='<small>'+number(m.tier)+'</small><canvas width="320" height="136"></canvas><b>'+m.name+'</b><span></span>';
+  b.innerHTML='<small>'+number(m.tier)+'</small><canvas width="320" height="136"></canvas><b>'+m.name+'</b><em>Rec: '+m.recommended+'</em><span></span>';
   b.onclick=()=>select(m);row.append(b);cards.set(m,b);pending.add(m)
  }
  function refresh(){
@@ -125,7 +125,7 @@ export function showroom(renderer,symbol,icon){
   if(model)dispose(model.root);
   current=m;angle=.92;model=make(m);
   $('modelName').textContent=m.name;
-  $('modelClass').textContent='Tier '+number(m.tier)+' / '+m.category;
+  $('modelClass').textContent='Tier '+number(m.tier)+' / '+m.category+' · Rec: '+m.recommended;
   stats.forEach(([key],i)=>{
    const el=$('ratings').children[i],seconds=key==='nitro';
    el.querySelector('b').textContent=seconds?m[key].toFixed(1)+'s':m[key]+' / 100';

@@ -1,7 +1,7 @@
 import {data,specs} from './storage.js';
 import * as T from 'three';
-import {bodyFinish} from './shaders.js?v=9';
-import {pads,halfWidth,startingGrid} from './environments.js?v=11';
+import {bodyFinish} from './shaders.js?v=13';
+import {pads,halfWidth,startingGrid} from './environments.js?v=13';
 const TAU=Math.PI*2,V=T.Vector3,clamp=T.MathUtils.clamp;
 
 function canvasMap(width,height,draw){
@@ -190,7 +190,7 @@ export function car(style,index=0,night=false,tier=2){
  const glass=new T.MeshPhysicalMaterial({color:0x091424,metalness:.28,roughness:.04,clearcoat:1,clearcoatRoughness:.04,envMapIntensity:2.2});
  const body=new T.Mesh(createLoftedChassis({style,width,roof,belt,nose,rear,front,radius,lift}),[paint,glass]);
  body.castShadow=!index;shell.add(body);
- const accents=collection(),trim=collection(),aero=collection(),lights=collection(),lamps=collection();
+ const tips=collection(),accents=collection(),trim=collection(),aero=collection(),lights=collection(),lamps=collection();
  const black=0x090c13,chrome=0xcbd6e2,white=0xffffff;
  const brakeLamp=new T.MeshStandardMaterial({color:0x980009,emissive:0xff001c,emissiveIntensity:1.65,toneMapped:false});
  function attach(group,material){
@@ -247,7 +247,7 @@ export function car(style,index=0,night=false,tier=2){
   for(const k of [-1,1]){
    const px=s*(exhaust+k*.091);
    trim.part(new T.CylinderGeometry(.079,.079,.23,20,1,true).rotateX(Math.PI/2),chrome,px,.372,-2.345);
-   trim.part(new T.TorusGeometry(.072,.009,6,20),chrome,px,.372,-2.461);
+   tips.part(new T.TorusGeometry(.072,.014,6,20),chrome,px,.372,-2.461);
    trim.part(new T.CircleGeometry(.073,20).rotateY(Math.PI),black,px,.372,-2.452)
   }
   if(baja)trim.line(black,.041,[s*.71,roof-.06,.24],[s*.71,roof+.04,-.63],[s*.89,tail,-1.99]);
@@ -277,6 +277,8 @@ export function car(style,index=0,night=false,tier=2){
  attach(trim,new T.MeshStandardMaterial({vertexColors:true,roughness:.29,metalness:.48}));
  attach(aero,new T.MeshStandardMaterial({color:0x333744,map:weave,bumpMap:weave,bumpScale:.0016,roughnessMap:weave,roughness:.61,metalness:.44}));
  attach(lamps,brakeLamp);
+ const nozzle=new T.MeshStandardMaterial({color:chrome,metalness:.77,roughness:.23});
+ root.userData.nozzle=nozzle;attach(tips,nozzle);
  attach(lights,new T.MeshBasicMaterial({color:new T.Color(3,4,5)}));
  const plate=new T.Mesh(new T.PlaneGeometry(.53,.148).rotateY(Math.PI),new T.MeshBasicMaterial({map:canvasMap(320,90,ctx=>{
   ctx.fillStyle='#0c1019';ctx.fillRect(0,0,320,90);ctx.fillStyle='#d8ff39';
@@ -317,6 +319,9 @@ export function pose(c,track,dt=0){
  c.root.rotateY(c.driver?-c.driver.heading:data.autoCenter?-c.lateral*(c.drift?.038:.011):-c.heading-c.steer*(c.drift?.21:0));
  c.shell.position.y=c.lift+.007*Math.sin(c.s*1.9);
  c.shell.rotation.z=-c.lateral*.008;c.shell.rotation.x=c.pitch||0;
+ const nozzle=c.root.userData.nozzle;
+ nozzle.emissive.setHex(c.charge<.42?0xff8605:c.charge<.78?0x00edff:0xff15dc);
+ nozzle.emissiveIntensity=c.charge>0?2+4*c.charge:0;
  const lamp=c.root.userData.brakeLamp;
  lamp.emissiveIntensity=c.braking?5.8:1.65;
  lamp.emissive.setHex(c.braking?0xff3718:0xff001c);
@@ -328,6 +333,7 @@ export function pose(c,track,dt=0){
 
 const boostMultiplier=1.30;
 const baseSpeed=69;
+const aiRate=.5;
 const tiers=[
  // Preserve personality and reaction windows separately from performance.
  {skill:.25,pace:.65,min:.45,max:.95,thrust:15},
@@ -338,8 +344,9 @@ const tiers=[
  {skill:1,pace:1.10,min:0,max:0,thrust:29,expert:true}
 ].map(t=>{
  const scale=t.expert?1.375:1;
- return {...t,pace:t.pace*1.5*scale,thrust:t.thrust*1.5*scale,
-  grip:(54+t.skill*23)*1.5*scale*scale,braking:39*scale*scale}
+ // Corner speed is proportional to the square root of lateral grip.
+ return {...t,pace:t.pace*1.5*scale*aiRate,thrust:t.thrust*1.5*scale*aiRate,
+  grip:(54+t.skill*23)*1.5*scale*scale*aiRate**2,braking:39*scale*scale}
 });
 const randomBetween=(a,b)=>a+(b-a)*Math.random();
 function driver(c,d){
@@ -418,7 +425,7 @@ function rival(c,cars,track,dt){
  if(leader&&closest<(expert?36:22)&&closing>.18&&!p.passTime&&p.state==='racing'&&p.travel>25){
   overtake(c,leader,cars,track.length)
  }
- c.slip=skill>.8&&leader&&closest>6&&closest<(expert?46:27)?(expert?9:3+skill):0;
+ c.slip=skill>.8&&leader&&closest>6&&closest<(expert?46:27)?(expert?9:3+skill)*aiRate:0;
  mistakes(p,turn,pressure,dt);
 
  // Roll once per opportunity. A failed check cannot turn into a success on the next tick.
@@ -432,8 +439,8 @@ function rival(c,cars,track,dt){
  if(p.decisionIn<=0){
   // Above the probability cap, spend the excess on quicker decisions.
   const usage=1.5*skill**2.5;
-  p.decisionIn=expert?.05:randomBetween(.8,1.6)*(1.45-skill)/Math.max(1,usage);
-  if(open&&p.state==='racing'&&c.v>27&&!c.boost&&c.fuel>0&&
+  p.decisionIn=(expert?.05:randomBetween(.8,1.6)*(1.45-skill)/Math.max(1,usage))/aiRate;
+  if(open&&p.state==='racing'&&c.v>27*aiRate&&!c.boost&&c.fuel>0&&
    Math.random()<Math.min(1,usage*(p.passTime?1.55:1)))p.burst=expert?2.5:.3+1.44*skill
  }
  const apex=-clamp(ahead*5,-1,1);
@@ -545,9 +552,9 @@ export function drive(c,input,cars,track,d,dt){
  c.turbo=!!(mini||c.boost||(nitro&&c.fuel>0));
  c.throttle=!!gas;c.braking=!!brake;
  const thrust=gas?(ai?c.driver.tier.thrust:24+(c.spec.speed-83)*.25):0;
- const drag=3+c.v*.102+(Math.abs(c.x)>c.edge-.08?Math.min(17,c.v*.49):0);
- const extraThrust=c.boost?(d>=4?42:35):nitro?30:mini?12+9*grip:0;
- const extraSpeed=c.boost?(d>=4?34:25):nitro?limit*(boostMultiplier-1):mini?6+6*grip:0;
+ const drag=3*(ai?aiRate:1)+c.v*.102+(Math.abs(c.x)>c.edge-.08?Math.min(17,c.v*.49):0);
+ const extraThrust=(c.boost?(d>=4?42:35):nitro?30:mini?12+9*grip:0)*(ai?aiRate:1);
+ const extraSpeed=c.boost?(d>=4?34:25)*(ai?aiRate:1):nitro?limit*(boostMultiplier-1):mini?6+6*grip:0;
  const acceleration=thrust+extraThrust+c.slip-drag-(brake?(ai?c.driver.tier.braking:39):0)-(c.drift?5:0);
  const top=limit+c.slip+extraSpeed;
  c.v=Math.max(0,c.v+dt*acceleration);

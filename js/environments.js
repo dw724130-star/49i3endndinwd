@@ -1,7 +1,7 @@
-import {populate} from './worldLife.js?v=11';
+import {populate,specialCircuit} from './worldLife.js?v=13';
 import * as T from 'three';
-import {wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=9';
-export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon'];
+import {orbitalSky,prismRoad,wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=13';
+export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon','Orbital Rainbow Road','Foundry Works'];
 export const pads=[.09,.28,.49,.68,.86];
 export const halfWidth=17.5;
 export const startingGrid=Array.from({length:12},(_,index)=>{
@@ -13,7 +13,9 @@ const palettes=[
  [0x3686dc,0xffefd2,0xadc9dd,0xffe2ba,0x639048],
  [0x905fd0,0xffba76,0xffc395,0xffad69,0xffce81],
  [0x070a26,0x633689,0x452477,0x77baff,0x17182e],
- [0x5085bd,0xffca85,0xeaa477,0xffcb85,0xcd7842]
+ [0x5085bd,0xffca85,0xeaa477,0xffcb85,0xcd7842],
+ [0x04041d,0x9146dc,0x151038,0xbbeaff,0x29365a],
+ [0x252f42,0xff9748,0x775045,0xffd094,0x38383b]
 ];
 
 function texture(w,h,draw){
@@ -22,23 +24,44 @@ function texture(w,h,draw){
  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
  map.wrapS=map.wrapT=T.RepeatWrapping;return map
 }
+function ridges(x,z){
+ return .54*Math.sin(x+Math.cos(z))+.29*Math.sin(2.3*x-1.8*z)+.17*Math.cos(5.7*x+3.7*z)
+}
+function sculpt(key){
+ const trunk=key==='bark',mesa=key==='mesa',oak=key==='oak';
+ const geo=trunk||mesa?new T.CylinderGeometry(trunk?.59:.83,1,1,trunk?6:13,trunk?4:3):
+  new T.IcosahedronGeometry(1,oak?1:0);
+ const pos=geo.attributes.position,tints=[];
+ for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+  const n=ridges(x*4+y,z*5-y),r=trunk?1:.89+.11*n;
+  pos.setXYZ(i,x*r+(trunk?.28*Math.sin((y+.5)*Math.PI):0),trunk?y:y*(.94+.06*n),z*r)
+ }
+ geo.computeVertexNormals();
+ for(let i=0;i<pos.count;i++){
+  const slope=Math.abs(geo.attributes.normal.getY(i)),height=pos.getY(i);
+  const tint=.77+.23*slope+.12*height;
+  tints.push(tint,tint,tint)
+ }
+ geo.setAttribute('color',new T.Float32BufferAttribute(tints,3));
+ return geo
+}
 function canopy(){
- // Offset branch tips form an irregular scalloped skirt on each tier.
  const points=[];
  function tip(i){
-  const a=i*Math.PI/6,r=i%2?.72:1;
-  return [Math.cos(a)*r,i%2?-.29:-.5,Math.sin(a)*r]
+  const a=i*Math.PI/9,r=i%2?.52:.9+.1*Math.sin(a*5);
+  return [Math.cos(a)*r,i%2?-.19:-.46+.09*Math.sin(a*3),Math.sin(a)*r]
  }
- for(let i=0;i<12;i++){
+ for(let i=0;i<18;i++){
   const a=tip(i),b=tip(i+1);
-  points.push(...b,...a,0,.56,0,...a,...b,0,-.22,0)
+  points.push(...b,...a,.08,.56,0,...a,...b,0,-.22,0)
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(points,3));g.computeVertexNormals();return g
 }
 function frond(){
  const pos=[],ix=[];
- for(let i=0;i<=10;i++){
-  const t=i/10,w=.015+.14*Math.sin(Math.PI*t)*(i%2?.8:1);
+ for(let i=0;i<=18;i++){
+  const t=i/18,w=.015+.14*Math.sin(Math.PI*t)*(i%2?.57:1);
   for(const side of [-1,0,1])pos.push(side*w,.48*Math.sin(t*2.95)-.34*t-Math.abs(side)*w*.5,t);
   if(i)for(let j=0;j<2;j++){const k=i*3+j;ix.push(k-3,k,k-2,k-2,k,k+1)}
  }
@@ -62,7 +85,9 @@ const plans=[
  // Mesa perimeter, high-speed return hairpin and a pair of long bends.
  [[740,0],[732,268],[552,471],[200,503],[-64,387],[-357,560],[-664,493],
  [-776,210],[-608,5],[-275,12],[-111,-100],[-206,-257],[-506,-233],
- [-678,-390],[-485,-630],[-120,-598],[141,-411],[389,-530],[643,-435],[737,-226]]
+ [-678,-390],[-485,-630],[-120,-598],[141,-411],[389,-530],[643,-435],[737,-226]],
+ [[615,0],[615,370],[418,565],[132,495],[-14,271],[-290,358],[-581,264],[-540,15],[-296,-8],[-185,-202],[-427,-473],[-158,-624],[187,-497],[349,-242],[550,-276]],
+ [[495,0],[495,324],[314,463],[98,436],[10,204],[-201,207],[-302,405],[-510,246],[-493,-44],[-242,-155],[-194,-362],[69,-473],[341,-421],[295,-233],[470,-146]]
 ];
 function layout(id){
  const plan=plans[id],nodes=[],n=plan.length;
@@ -86,19 +111,53 @@ function elevation(id,u){
  if(id===0)return 64*Math.sin(2*a)+18*Math.sin(5*a)+10*Math.sin(9*a);
  if(id===1)return 6+3*Math.sin(2*a)+2*Math.cos(4*a);
  if(id===2)return 4*Math.sin(3*a)+24*T.MathUtils.smootherstep(u,.49,.59)*(1-T.MathUtils.smootherstep(u,.7,.81));
+ if(id===4)return 78*Math.sin(2*a)+38*Math.sin(4*a)+13*Math.sin(7*a);
+ if(id===5)return 9*Math.sin(3*a)+5*Math.cos(5*a);
  let y=26*Math.sin(2*a)+14*Math.cos(5*a)+6*Math.sin(10*a);
  for(const crest of [.118,.435,.771,.906])y+=8*Math.exp(-(((u-crest)/.008)**2));
  return y
 }
+// Horizontal segment projection uses the same closed polyline as the road mesh.
+// The spatial grid only rejects segments outside the query's bounding square.
+function clearance(rows){
+ const grid=new Map(),cell=32;
+ for(let i=0;i<rows.length-1;i++){
+  const a=rows[i],b=rows[i+1],dx=b.p.x-a.p.x,dz=b.p.z-a.p.z;
+  const key=1024*Math.floor(a.p.x/cell)+Math.floor(a.p.z/cell);
+  if(!grid.has(key))grid.set(key,[]);
+  grid.get(key).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz)})
+ }
+ return function ceiling(p,radius=0){
+  let limit=Infinity;
+  const range=radius+24;
+  for(let x=Math.floor((p.x-range)/cell);x<=Math.floor((p.x+range)/cell);x++)
+   for(let z=Math.floor((p.z-range)/cell);z<=Math.floor((p.z+range)/cell);z++){
+    const list=grid.get(1024*x+z);if(!list)continue;
+    for(const {a,b,dx,dz,inv} of list){
+     const ax=p.x-a.p.x,az=p.z-a.p.z;
+     const t=T.MathUtils.clamp((ax*dx+az*dz)*inv,0,1);
+     const ex=ax-t*dx,ez=az-t*dz;
+     const width=T.MathUtils.lerp(a.width,b.width,t)+1.1+radius;
+     if(ex*ex+ez*ez>width*width)continue;
+     const up=a.up,other=b.up;
+     const y=T.MathUtils.lerp(a.p.y,b.p.y,t)-
+      (ex*T.MathUtils.lerp(up.x,other.x,t)+ez*T.MathUtils.lerp(up.z,other.z,t))/T.MathUtils.lerp(up.y,other.y,t);
+     limit=Math.min(limit,y-.35)
+    }
+   }
+  return limit
+ }
+}
+
 export function buildTrack(id,q,tier=2){
- const scene=new T.Scene(),forest=id===0,beach=id===1,night=id===2,desert=id===3;
+ const scene=new T.Scene(),forest=id===0,beach=id===1,night=id===2,desert=id===3,space=id===4,factory=id===5;
  scene.userData.eye=new V();
  const clock={value:0},[blue,glow,haze,sunlight,soil]=palettes[id];
  let seed=844+id;
  const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
  const nodes=layout(id);
  const wet=forest||night;
- const baseWidth=[14.6,16.4,19,17.5][id],bankGain=[.51,.88,.29,.69][id];
+ const baseWidth=[14.6,16.4,19,17.5,17,15.8][id],bankGain=[.51,.88,.29,.69,1.2,.38][id];
  const span=(u,a,b)=>T.MathUtils.smootherstep(u,a-.014,a)*(1-T.MathUtils.smootherstep(u,b,b+.014));
  function widthAt(s){
   const u=T.MathUtils.euclideanModulo(s/length,1);
@@ -112,7 +171,7 @@ export function buildTrack(id,q,tier=2){
  }
  const curve=new T.CatmullRomCurve3(nodes,true);curve.arcLengthDivisions=8192;
  // Keep each course at 2.5 times its original measured lap distance.
- const length=2.5*[1957.195214,1438.922026,1819.559784,2119.360532][id];
+ const length=2.5*[1957.195214,1438.922026,1819.559784,2119.360532,1880,1550][id];
  const scale=length/curve.getLength();
  for(const node of nodes)node.multiplyScalar(scale);
  curve.updateArcLengths();
@@ -168,12 +227,18 @@ export function buildTrack(id,q,tier=2){
   out.bend=T.MathUtils.lerp(turns[i],turns[j],t);
   out.width=widthAt(s);
   out.bank=T.MathUtils.clamp(out.bend*bankGain,-.18,.18);
+  if(space){
+   const u=T.MathUtils.euclideanModulo(s/length,1),a=TAU*u;
+   const roll=T.MathUtils.smootherstep(Math.min(u,1-u)*length,80,240);
+   out.bank=roll*(out.bank+.45*Math.sin(a*5)+.26*Math.sin(a*9))
+  }
   side.set(-f.z,0,f.x).normalize().applyAxisAngle(f,-out.bank);
   up.copy(side).cross(f).normalize();return out
  }
  const rows=Array.from({length:N+1},(_,i)=>frame(i*length/N));
+ const ceiling=clearance(rows);
  const sun=rows[0].f.clone().addScaledVector(rows[0].side,.36).setY(beach?.14:.47).normalize();
- scene.fog=new T.FogExp2(haze,[.0042,.004,.0047,.004][id]);
+ scene.fog=new T.FogExp2(haze,[.0042,.004,.0047,.004,.0026,.0048][id]);
  const top=new C(forest?0x3e5368:blue),bottom=new C(forest?0x96abb9:glow);
  const sphere=new T.SphereGeometry(1100,48,40);
  const colors=[];
@@ -182,9 +247,9 @@ export function buildTrack(id,q,tier=2){
   colors.push(...bottom.clone().lerp(top,T.MathUtils.smoothstep(h,-.04,.59)).toArray())
  }
  sphere.setAttribute('color',new T.Float32BufferAttribute(colors,3));
- const dome=new T.Mesh(sphere,night||tier===4?skyMaterial(top,bottom,sun,night,clock,wet):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
+ const dome=new T.Mesh(sphere,space?orbitalSky(clock):night||tier===4?skyMaterial(top,bottom,sun,night,clock,wet):new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false}));
  scene.add(dome);
- if(tier!==4&&!wet){
+ if(tier!==4&&!wet&&!space&&!factory){
   const disc=new T.Mesh(new T.SphereGeometry(beach?36:19,24,16),new T.MeshBasicMaterial({color:new C(5,3,1),fog:false}));
   disc.position.copy(sun).multiplyScalar(900);dome.add(disc)
  }
@@ -229,14 +294,16 @@ export function buildTrack(id,q,tier=2){
  if(forest){
   const positions=[],tints=[];
   function peak(i,j){
-   const a=(i%240)*TAU/240,r=1030-j*25+10*Math.sin((i%240)*11+j);
-   const y=-162+j*(63+7*Math.sin(9*a)+4*Math.cos(17*a)+2*Math.sin((i%240)*4))+8*Math.sin((i%240)+j*9);
+   const a=(i%240)*TAU/240,r=1110-j*27+24*ridges(13*a,j*.45);
+   const y=-162+j*(63+7*Math.sin(9*a)+4*Math.cos(17*a)+2*Math.sin((i%240)*4))+j*11*ridges(31*a,j*.32);
    return new V(r*Math.cos(a),y,r*Math.sin(a))
   }
   for(let i=0;i<240;i++)for(let j=0;j<7;j++){
    const a=peak(i,j),b=peak(i+1,j),c=peak(i,j+1),d=peak(i+1,j+1);
+   const slope=Math.abs(new T.Triangle(a,b,c).getNormal(new V()).y);
    for(const p of [a,b,c,c,b,d]){
-    positions.push(...p.toArray());tints.push(...new C(p.y>56+14*Math.sin(p.z)?0xf6fdff:0x586e84).toArray())
+    positions.push(...p.toArray());tints.push(...new C(0x244739).lerp(new C(0x56657d),T.MathUtils.smoothstep(p.y,-65,40))
+     .multiplyScalar(.54+slope).lerp(new C(0xebf6ff),T.MathUtils.smoothstep(p.y+slope*92,120,188)).toArray())
    }
   }
   mesh(positions,new T.MeshStandardMaterial({vertexColors:true,flatShading:true,side:T.DoubleSide}),null,tints)
@@ -269,17 +336,29 @@ export function buildTrack(id,q,tier=2){
   map.colorSpace=T.NoColorSpace;map.repeat.setScalar(scale);
   return {bumpMap:map,roughnessMap:map,bumpScale:.016}
  }
- const asphalt=grain(.26,239,99),marking=grain(.76,249,68),curb=grain(.51,214,139);
+ const asphalt=space?{prism:true}:grain(.26,239,99),marking=grain(.76,249,68),curb=grain(.51,214,139);
+ if(!space){
+  asphalt.map=texture(512,256,ctx=>{
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,512,256);
+   for(let i=0;i<4000;i++){
+    ctx.fillStyle='rgba(12,14,20,.032)';
+    const lane=i%2?1:-1;
+    ctx.fillRect(256+lane*(18+58*(rnd()+rnd()-1)),rnd()*310-54,1+rnd()*2,15+rnd()*50)
+   }
+  });
+  asphalt.map.repeat.set(1/36,1/52);asphalt.map.offset.x=.5
+ }
  const bridge=i=>desert&&i/N>.311&&i/N<.386||forest&&rows[i].width<11.1;
  // Build from the exact asphalt vertices. Limit each outward ray to its
  // own side of the medial axis so return legs cannot cover one another.
- const floorY=[-155,-26,-44,-120][id];
+ const floorY=[-155,-26,-44,-120,-360,-75][id];
  const floor=new T.Mesh(new T.PlaneGeometry(4200,4200),new T.MeshStandardMaterial({color:beach?0x147f95:soil}));
- floor.rotation.x=-Math.PI/2;floor.position.y=floorY;floor.receiveShadow=true;scene.add(floor);
+ floor.rotation.x=-Math.PI/2;floor.position.y=floorY;floor.receiveShadow=true;if(!space)scene.add(floor);else dispose(floor);
  const shelves=[0,2,5,10,16,25,37,54,78,112];
  const banks=[[],[]];
  const smooth=T.MathUtils.smootherstep,lerp=T.MathUtils.lerp;
  for(const sign of [-1,1]){
+  if(space)continue;
   const bank=banks[sign>0?1:0],pos=[],idx=[],colors=[],stride=shelves.length+1;
   for(let i=0;i<N;i++){
    const r=rows[i],edge=r.at(sign*r.width),u=i/N;
@@ -325,6 +404,7 @@ export function buildTrack(id,q,tier=2){
     }
     if(j===stride-1)y=floorY-.5;
     const p=new V(edge.x+dx*d,y,edge.z+dz*d);
+    p.y=Math.min(p.y,ceiling(p));y=p.y;
     if(j<stride-1)path.push({d,p});
     pos.push(p.x,p.y,p.z);
     const tone=night?(d<5?0x39364b:soil):ravine>.15&&d>2&&d<54?
@@ -376,7 +456,7 @@ export function buildTrack(id,q,tier=2){
 
   if(x2<x1){[x1,x2]=[x2,x1];[h1,h2]=[h2,h1]}
   if(x1!==x2&&h1>0)props={...(h1===.035?curb:marking),...props};
-  const key=props.bumpMap||props.emissive||'terrain';
+  const key=props.prism||props.bumpMap||props.emissive||'terrain';
   if(!ribbons.has(key))ribbons.set(key,{pos:[],idx:[],uv:[],colors:[],props});
   const {pos,idx,uv,colors}=ribbons.get(key),start=pos.length/3,tint=new C(color);
   rows.forEach((r,i)=>{
@@ -389,30 +469,59 @@ export function buildTrack(id,q,tier=2){
   });
 
  }
- strip(-7,7,0,0,[0x394653,0x72717a,0x202638,0x654f44][id],undefined,{...asphalt,roughness:[.37,.81,.24,.91][id],metalness:wet?.36:.045});
+ strip(-7,7,0,0,[0x394653,0x72717a,0x202638,0x654f44,0xffffff,0x45434a][id],undefined,{...asphalt,roughness:[.37,.81,.24,.91,.3,.54][id],metalness:wet?.36:.045});
 
+ strip(-7,7,-.83,-.83,0x252f43,i=>space||bridge(i));
  for(const sign of [-1,1]){
+  // A fascia closes the drop from the deck to the recessed terrain.
+  strip(sign*7,sign*7,0,-.94,space?0x363a78:0x373941);
   strip(sign*6.12,sign*6.24,.026,.026,0xfffcea);
   strip(sign*(night?2.22:.065),sign*(night?2.36:.16),.023,.023,night?0xf9ffff:0xffc547,i=>i%6<3);
   if(night)for(const x of [7.7,13.2])strip(sign*x,sign*(x+.15),.025,.025,0xd6fcff,i=>i%8<4,{avenue:true});
-  for(let k=0;k<2;k++)strip(sign*6.32,sign*7,.035,.1,k?0xef272b:0xfff9ed,i=>Math.abs(turns[i])>.046&&i%2===k);
-  strip(sign*7.35,sign*7.35,.43,.8,forest?0x925028:night?0x555774:0xe4d8c3);
+  for(let k=0;k<2;k++){
+   const apex=i=>Math.abs(turns[i])>.046&&i%2===k;
+   strip(sign*6.32,sign*6.81,.035,.12,k?0xef272b:0xfff9ed,apex);
+   strip(sign*6.81,sign*7,.12,.065,k?0xb01424:0xe5dfd2,apex,curb)
+  }
+  if(!space)strip(sign*7.35,sign*7.35,.43,.8,forest?0x925028:night?0x555774:0xe4d8c3);
+  if(space)strip(sign*7.28,sign*7.28,.05,1.32,0x233578,undefined,{transparent:true,opacity:.62,depthWrite:false,emissive:new C(sign>0?0x05ffff:0xff21ce).multiplyScalar(2)});
   if(night)strip(sign*7.32,sign*7.32,.78,.89,0x222222,undefined,{emissive:new C(sign>0?0xff05ad:0x00caff).multiplyScalar(3)})
  }
  for(const {pos,idx,uv,colors,props} of ribbons.values()){
-  const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,...props});
-  if(tier>=3&&props.bumpMap===asphalt.bumpMap)roadSurface(mat);
+  const mat=props.prism?prismRoad(clock,scene.fog.density):new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,...props});
+  if(!space&&tier>=3&&props.bumpMap===asphalt.bumpMap)roadSurface(mat);
   mesh(pos,mat,idx,colors,uv)
  }
  ribbons.clear();
  const batches=new Map(),dummy=new T.Object3D();
- function inst(type,color,p,size,yaw=0,pitch=0,roll=0){
+ const natural=new Set(['rock','mesa','pine','bark','leaf','oak','cyanTower','pinkTower','tire']);
+ function inst(type,color,p,size,yaw=0,pitch=0,roll=0,structure=false){
+  // Ground props have a radius in XZ. Deck markings, rails and gantries
+  // are structural parts of the road and use their own road-relative offsets.
+  if(natural.has(type)){
+   const radius=type.endsWith('Tower')?Math.hypot(size[0],size[2])*.5:
+    type==='mesa'?Math.hypot(Math.max(size[0],size[2]),size[1]*.5*Math.sin(pitch)):
+    Math.max(size[0],size[2])*(type==='bark'?1.3:1)+Math.abs(size[1]*Math.sin(pitch));
+   if(ceiling(p,radius)!==Infinity)return
+  }else if(!structure&&size[1]>.08){
+   const halfHeight=size[1]*.5;
+   const radius=Math.hypot(size[0],size[2])*(type==='pole'||type==='cone'?1:.5)
+    +halfHeight*(Math.abs(Math.sin(pitch))+Math.abs(Math.sin(roll)));
+   const limit=ceiling(p,radius);
+   if(p.y+halfHeight>limit&&p.y-halfHeight<limit+5.35)return
+  }
   if(!batches.has(type))batches.set(type,[]);
   dummy.position.copy(p);dummy.scale.set(...size);dummy.rotation.set(pitch,yaw,roll,'YXZ');dummy.updateMatrix();
   batches.get(type).push([dummy.matrix.clone(),new C(color)])
  }
  function tree(p,h,redwood){
+  if(ceiling(p,h*(redwood?.18:.24))!==Infinity)return;
   p.y-=.55;
+  if(!redwood&&rnd()<.12&&ceiling(p,4.2)===Infinity){
+   inst('bark',0x925939,p.clone().add(new V(0,h*.32,0)),[.39,h*.69,.39]);
+   for(let j=0;j<4;j++)inst('oak',j%2?0x45782e:0x719444,p.clone().add(new V(Math.cos(j*2)*1.6,h*(.59+.087*j),Math.sin(j*2)*1.6)),[2.45,2.77,2.45],j);
+   return
+  }
   const width=h*(redwood?.046:.035);
   inst('bark',redwood?0xc47a51:0x99633e,p.clone().add(new V(0,h*.48,0)),[width,h,width]);
   for(let j=0;j<4;j++){
@@ -421,6 +530,7 @@ export function buildTrack(id,q,tier=2){
   }
  }
  function palm(p,h,yaw){
+  if(!p||ceiling(p,1.4)!==Infinity)return;
   const head=p.clone();head.y-=.32;
   for(let j=0;j<6;j++){
    const a=.08*j,dir=new V(Math.sin(yaw)*Math.sin(a),Math.cos(a),Math.cos(yaw)*Math.sin(a)).multiplyScalar(h/6);
@@ -433,14 +543,17 @@ export function buildTrack(id,q,tier=2){
  }
  function tower(p,h,yaw){
   const w=10+7*rnd(),neon=rnd()<.5?0x18eaff:0xff1f98;
+  if(ceiling(p,w*.72)!==Infinity)return;
   p.y-=9;
   const at=(x,y,z)=>new V(x*Math.cos(yaw)+z*Math.sin(yaw),y,z*Math.cos(yaw)-x*Math.sin(yaw)).add(p);
   let y=0;
   for(let j=0;j<3;j++){
    const size=w*(1-j*.18),height=h*[.57,.27,.16][j];
    inst(neon===0x18eaff?'cyanTower':'pinkTower',j===1?0xcbb0ff:0xa4eaff,at(0,y+height/2,0),[size,height,size],yaw);
+   for(const k of [-1,1])inst('box',0x303950,at(k*size*.49,y+height/2,size*.49),[.54,height,.54],yaw);
    y+=height;
   }
+  for(const k of [-1,1])inst('grate',0xa7aabb,at(k*2,h+.54,1),[2.2,1.1,3.4],yaw);
   inst('pole',0x56658a,at(0,h+4,0),[.17,9,.17]);
   inst('glow',0xff2962,at(0,h+9,0),[.36,.62,.36]);
   if(rnd()<.34)inst('sign',0xffffff,at(0,h+3,-1),[w,4,.18],yaw+.35)
@@ -448,11 +561,10 @@ export function buildTrack(id,q,tier=2){
  for(let i=0;i<N;i++){
   const row=rows[i],u=i/N,yaw=Math.atan2(row.f.x,row.f.z),slope=-Math.asin(row.f.y);
   const roadside=(x,h)=>row.at(x+Math.sign(x)*(row.width-7),h);
-  const local=(type,color,x,h,size,turn=0)=>inst(type,color,roadside(x,h),size,yaw+turn,slope,-row.bank);
+  const local=(type,color,x,h,size,turn=0,tilt=0)=>inst(type,color,roadside(x,h),size,yaw+turn,slope,tilt-row.bank,true);
   const tunnel=sheltered(u*length);
   if(forest&&bridge(i)){
-   local('box',0x465462,0,-.73,[row.width*2+1,1.4,2.32]);
-   if(i%21===0)inst('box',0x536174,row.p.clone().add(new V(0,-28,0)),[9,57,3.1],yaw)
+   if(i%21===0)inst('box',0x536174,row.p.clone().add(new V(0,-29,0)),[9,53,3.1],yaw)
   }
   for(const s of [-1,1]){
    const phase=s>0?1:0;
@@ -592,17 +704,37 @@ export function buildTrack(id,q,tier=2){
       cactus('pole',k*.6,1.72+k*.28,[.115,1.15,.115])
      }
     }
-    if(i%182===55)for(let j=0;j<=14;j++){
-     const a=j*Math.PI/28;
-     inst('rock',j%2?0xbb5834:0xca663b,row.at(s*22*Math.cos(a),18*Math.sin(a)),[3.1,3.16,3.56],yaw)
+    if(i%182===55)for(let j=0;j<5;j++){
+     const w=3.7-j*.45;
+     inst('rock',j%2?0xbb5834:0xca663b,row.at(s*(24+j*.3),j*4),[w,3.16,w],yaw)
     }
    }
   }
   if(i%207===79||i===0){
    for(const s of [-1,1])local('box',0x333c48,s*7.96,3.6,[.41,7.6,.52]);
    local('box',0x152330,0,7.31,[row.width*2+2.4,1.56,.65]);
+   local('box',0x394659,0,8.97,[row.width*2+2.4,.19,.51]);
+   const span=(row.width+1.2)/5;
+   for(let j=-5;j<5;j++)local('box',0x8597a6,(j+.5)*span,8.53,[Math.hypot(span,.84),.16,.34],0,(j%2?1:-1)*Math.atan(.84/span));
    local('sign',0xffffff,0,7.32,[10,1.44,.71]);
    for(const s of [-1,1])local('glow',0xd1ff36,s*5.81,7.31,[3.72,.25,.74])
+  }
+ }
+ // Select separated curvature maxima so consecutive braking zones never overlap.
+ const corners=[];
+ for(const i of Array.from({length:N},(_,i)=>i).sort((a,b)=>Math.abs(turns[b])-Math.abs(turns[a]))){
+  const s=i*length/N;
+  if(space||Math.abs(turns[i])<.12||s<210||corners.some(x=>Math.abs(x-s)<245))continue;
+  corners.push(s);
+  const side=Math.sign(turns[i]);
+  for(const distance of [150,100,50]){
+   const r=frame(s-distance),yaw=Math.atan2(r.f.x,r.f.z),x=side*(r.width+2.6);
+   inst('pole',0xc8cbd4,r.at(x,1.4),[.09,3.6,.09],yaw);
+   inst('brake'+distance,0xffffff,r.at(x,2.7),[2.64,1.36,.14],yaw)
+  }
+  for(let j=-7;j<=7;j++){
+   const r=frame(s+j*1.22);
+   for(let k=0;k<4;k++)inst('tire',k===2?0xf9f4e1:0x24232b,r.at(side*(r.width+2.2),.18+k*.34),[.6,.62,.6])
   }
  }
  if(forest)for(let mile=1;mile*1609.344<length;mile++){
@@ -626,16 +758,51 @@ export function buildTrack(id,q,tier=2){
   const r=frame(j-.5);
   inst('box',(i+j)%2?0xffffff:0x121522,r.at(i+.5,.05),[1,.04,1],Math.atan2(r.f.x,r.f.z),-Math.asin(r.f.y),-r.bank)
  }
- const life=populate(scene,id,rows,inst,length,rnd,frame,ground);
+ const life=space||factory?specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}):
+  populate(scene,id,rows,inst,length,rnd,frame,ground);
  for(const [key,list] of batches){
   let geo,mat;
   if(key==='pine')geo=canopy();
   else if(key==='cone')geo=new T.ConeGeometry(1,1,12);
   else if(key==='leaf')geo=frond();
-  else if(key==='pole'||key==='bark'||key==='mesa')geo=new T.CylinderGeometry(key==='bark'?.71:key==='mesa'?.84:1,1,1,night?5:8,1,night);
-  else if(key==='rock')geo=new T.DodecahedronGeometry(1);
+  else if(key==='tire')geo=new T.TorusGeometry(.72,.28,6,14).rotateX(Math.PI/2);
+  else if(key==='shaft')geo=new T.CylinderGeometry(.45,1,1,12,1,true);
+  else if(['bark','mesa','rock','oak'].includes(key))geo=sculpt(key);
+  else if(key==='pole')geo=new T.CylinderGeometry(1,1,1,night?5:8,1,night);
+
   else geo=new T.BoxGeometry();
-  if(key==='bark'){
+  if(key==='shaft'){
+   const map=texture(8,128,ctx=>{
+    const g=ctx.createLinearGradient(0,0,0,128);g.addColorStop(0,'#fff');g.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=g;ctx.fillRect(0,0,8,128)
+   });
+   mat=new T.MeshBasicMaterial({map,transparent:true,opacity:.14,blending:T.AdditiveBlending,depthWrite:false})
+  }else if(key==='grate'){
+   const map=texture(64,64,ctx=>{
+    ctx.fillStyle='#555765';ctx.fillRect(0,0,64,64);ctx.fillStyle='#d4d7ee';
+    for(let i=0;i<64;i+=8)ctx.fillRect(i,0,2,64);
+    ctx.fillRect(0,0,64,4)
+   });
+   map.repeat.set(4,6);mat=new T.MeshStandardMaterial({map,bumpMap:map,bumpScale:.08})
+  }else if(key==='hazard'||key.startsWith('brake')){
+   const map=texture(256,128,ctx=>{
+    ctx.fillStyle=key==='hazard'?'#ff9a05':'#ffffff';ctx.fillRect(0,0,256,128);
+    ctx.fillStyle='#121621';ctx.textAlign='center';ctx.font='900 84px Arial';
+    ctx.fillText(key==='hazard'?'HOT':key.slice(5)+'m',128,95,236);
+    ctx.fillRect(0,112,256,12)
+   });
+   mat=new T.MeshBasicMaterial({map})
+  }else if(key==='rock'||key==='mesa'){
+   const strata=texture(128,128,ctx=>{
+    for(let y=0;y<128;y++){
+     const shade=165+Math.floor(rnd()*60+29*Math.sin(y*.39));
+     ctx.fillStyle='rgb('+shade+','+shade+','+shade+')';ctx.fillRect(0,y,128,1)
+    }
+   });
+   strata.colorSpace=T.NoColorSpace;
+   mat=new T.MeshStandardMaterial({vertexColors:true,flatShading:true,bumpMap:strata,bumpScale:.095,roughnessMap:strata})
+  }else if(key==='oak')mat=new T.MeshStandardMaterial({vertexColors:true,flatShading:true});
+  else if(key==='bark'){
    const map=texture(64,128,ctx=>{
     ctx.fillStyle='#ecd5b3';ctx.fillRect(0,0,64,128);
     for(let i=0;i<160;i++){
@@ -650,7 +817,12 @@ export function buildTrack(id,q,tier=2){
      ctx.fillStyle=rnd()<.47?'#29335d':rnd()<.75?'#86ddff':'#ffd6a5';ctx.fillRect(x+2,y+2,12,4)
     }
    });
-   mat=new T.MeshBasicMaterial({map,color:new C(1.36,1.36,1.36)});
+   const mask=texture(128,256,ctx=>{
+    ctx.fillStyle='#000';ctx.fillRect(0,0,128,256);ctx.fillStyle='#fff';
+    for(let x=0;x<128;x+=16)for(let y=0;y<256;y+=8)if(rnd()<.5)ctx.fillRect(x+2,y+2,12,4)
+   });
+   mat=new T.MeshStandardMaterial({map,emissiveMap:mask,emissive:key==='pinkTower'?0xff559c:0x6fdcff,
+    roughnessMap:map,bumpMap:mask,bumpScale:-.07});
    if(key!=='windows'){
     // Facade UVs keep continuous light strips on every setback without extra boxes.
     const trim=key==='cyanTower'?new C(.04,1.55,2.9):new C(2.7,.04,1.45);
@@ -683,7 +855,7 @@ export function buildTrack(id,q,tier=2){
    mat=new T.MeshBasicMaterial({map,color:new C(3,3,3)})
   }else if(key==='glow')mat=new T.MeshBasicMaterial({color:new C(3,3,3)});
   else mat=new T.MeshStandardMaterial({flatShading:true,side:key==='leaf'?T.DoubleSide:T.FrontSide});
-  if(tier>=2&&(key==='leaf'||key==='pine'))wind(mat,clock);
+  if(tier>=2&&(key==='leaf'||key==='pine'||key==='oak'))wind(mat,clock);
   // Static spatial batches avoid instance-buffer uploads on the race loop.
   // Keep small sets together to bound the draw-call cost of street furniture.
   const cells=new Map();
@@ -701,7 +873,7 @@ export function buildTrack(id,q,tier=2){
    }
    batch.computeBoundingSphere();
    // Include the vertex shader's branch displacement in the culling volume.
-   if(key==='leaf'||key==='pine')batch.boundingSphere.radius+=1.5;
+   if(key==='leaf'||key==='pine'||key==='oak')batch.boundingSphere.radius+=1.5;
    batch.receiveShadow=true;
    scene.add(batch);pools.push(batch)
   }
@@ -717,7 +889,7 @@ export function buildTrack(id,q,tier=2){
   life(p,clock.value);
   dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
  }
- return {scene,frame,bendAt,curvatureAt,widthAt,verticalCurve,length,update,night,wet,sheltered,samples,
+ return {scene,frame,bendAt,curvatureAt,widthAt,verticalCurve,length,update,night,wet,space,factory,sheltered,samples,
   visibilitySq:6.25/scene.fog.density**2,lighting:{top,bottom,sun,night}}
 }
 export function dispose(root){

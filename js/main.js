@@ -1,12 +1,12 @@
 import {supply} from './nitro.js?v=11';
 import * as T from 'three';
-import {data,save} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=11';
+import {data,save,difficulties,racePayout} from './storage.js';
+import {buildTrack,names,dispose} from './environments.js?v=13';
 import {minimap} from './minimap.js?v=6';
-import {showroom} from './garage.js?v=11';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=11';
-import {pipeline,reflections} from './shaders.js?v=9';
-import {effects,atmosphere} from './effects.js?v=9';
+import {showroom} from './garage.js?v=13';
+import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=13';
+import {pipeline,reflections} from './shaders.js?v=13';
+import {effects,atmosphere} from './effects.js?v=13';
 import {controls,tilt} from './controls.js?v=8';
 import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
 
@@ -25,7 +25,7 @@ const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,powerPrefer
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
 renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
 const camera=new T.PerspectiveCamera(50,1,.075,1550),V=T.Vector3;
-let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,drifting=0,place=1,post,warp=0;
+let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,trackCoins=0,drifting=0,place=1,post,warp=0;
 let quality,ratio,avg=1/60,adjustAt=0,previous=0;
 const cap=()=>Math.min(devicePixelRatio,[1,1.45,1.75][quality]);
 function resize(){
@@ -87,7 +87,7 @@ const recordKey=(track=data.track)=>['world5',totalLaps,track,data.mode,data.dif
 async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
- elapsed=earned=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=cars.length;screenState('Racing');
+ elapsed=earned=trackCoins=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=cars.length;screenState('Racing');
  hud();$('message').textContent='3'
 }
 function showSummary(title,description){
@@ -102,9 +102,20 @@ function showSummary(title,description){
  $('resume').hidden=!paused;
  $('again').querySelector('span').textContent=paused?'Restart race':'Race again';
  $('again').classList.toggle('go',!paused);
- $('podium').hidden=paused;
+ $('payout').hidden=$('podium').hidden=paused;
+ $('raceStats').hidden=!paused;
+ summary.scrollTop=0;
  if(!paused){
+  const payout=player.payout;
+  $('prize').textContent=payout.prize.toLocaleString();
+  $('bonusTier').textContent=difficulties[data.difficulty]+' · '+payout.multiplier+'×';
+  $('bonus').textContent='+'+payout.bonus.toLocaleString();
+  $('collected').textContent='+'+payout.trackCoins.toLocaleString();
+  $('driftReward').hidden=!payout.driftCoins;
+  $('driftCoins').textContent='+'+payout.driftCoins.toLocaleString();
+  $('totalEarned').textContent=payout.total.toLocaleString();
   $('podium').replaceChildren();
+  $('podium').scrollTop=0;
   standings(cars).forEach((c,i)=>{
    const row=document.createElement('li');
    row.classList.toggle('you',c===player);
@@ -121,22 +132,25 @@ function pause(){
  screenState('Paused');showSummary('Paused','Race time  '+format(elapsed))
 }
 function finish(){
- // Complete the remaining AI field with the same physics, without delaying
- // the player for a slower rival or attributing that time to the player.
- let clock=player.finishTime;
- while(clock-player.finishTime<300&&cars.some(c=>!c.finished&&!c.out)){
-  step(1/90,clock,true);clock+=1/90
- }
+ // A new race creates a fresh player. Menu changes and repeat finish
+ // callbacks cannot credit this car twice.
+ if(state!=='Racing'||!player.finished||player.completedLaps!==totalLaps||player.payout)return;
  place=standings(cars).indexOf(player)+1;
- const multiplier=place<=3&&!player.out?(data.difficulty===5?3:data.difficulty===4?2:1):1;
- const prize=player.out?0:multiplier*[300,210,150,100,70,55,45,35,30,25,20,15][place-1];
- data.coins+=earned+prize;
+ player.payout=racePayout(place,data.difficulty,trackCoins,earned-trackCoins);
+ data.coins+=player.payout.total;
  const key=recordKey();
  if(!player.out)data.best[key]=Math.min(data.best[key]||Infinity,elapsed);
- const saved=save();screenState('Results');
+ const saved=save();
+ screenState('Results');
+
+ // Finish slower rivals only after banking the player's locked result.
+ let clock=player.finishTime;
+ while(clock-player.finishTime<600&&cars.some(c=>!c.finished&&!c.out)){
+  step(1/90,clock,true);clock+=1/90
+ }
  showSummary(ordinal(place)+' place',
-  'Race time  '+format(elapsed)+(data.best[key]?'   /   Best  '+format(data.best[key]):'')+
-  '\n'+(player.out?'Knocked out':('Placement +'+prize+(multiplier>1?' ('+multiplier+'x podium)':'')))+'   /   Total earned  '+(earned+prize)+' coins'+(saved?'':'\nStorage unavailable. Progress lasts this session.'))
+  (player.out?'Knocked out  /  ':'')+'Race time  '+format(elapsed)+(data.best[key]?'   /   Best  '+format(data.best[key]):'')+
+  (saved?'':'\nStorage unavailable. Progress lasts this session.'))
 }
 const input=controls(pause,()=>{if(state==='Racing'){data.camera=(data.camera+1)%3;$('camera').selectedIndex=data.camera;save()}});
 $('world').addEventListener('webglcontextlost',pause);
@@ -248,7 +262,7 @@ function race(dt){
  if(c.finished)elapsed=c.finishTime;
  if(c.drift){drifting+=dt*8;earned+=Math.floor(drifting);drifting%=1}
  for(const o of cars)if(!o.out&&!o.finished&&o.root.position.distanceToSquared(c.root.position)<32400)fx.trail(o,dt,time,camera);
- const coins=fx.update(dt,time,c);if(coins){earned+=coins;pickup()}
+ const coins=fx.update(dt,time,c);if(coins){trackCoins+=coins;earned+=coins;pickup()}
  place=standings(cars).indexOf(c)+1;
  $('message').textContent=elapsed<.7?'GO':elapsed<finalUntil?'FINAL LAP':'';
  sound(c);
