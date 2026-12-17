@@ -1,7 +1,7 @@
 import * as T from 'three';
-import {car} from './vehicles.js?v=13';
+import {car} from './vehicles.js?v=15';
 import {data,lineup,save,specs,owned,equipCar} from './storage.js';
-import {dispose} from './environments.js?v=13';
+import {dispose} from './environments.js?v=15';
 
 const $=id=>document.getElementById(id);
 const palette=[0xff2336,0x157aff,0x1ece64,0xff550b,0xf3f7ff,0x262b34,0xffbd15,0x9639ff,0x10d9dc];
@@ -11,9 +11,24 @@ function studioLights(renderer){
  const scene=new T.Scene();
  scene.background=new T.Color(0x0a111d);
  scene.add(new T.HemisphereLight(0xe1f6ff,0xb5b2d5,1.65));
- for(const [x,y,z,color] of [[5,6,3,0xfff1df],[-4,3,-3,0x91eaff]]){
-  const lamp=new T.DirectionalLight(color,3);
-  lamp.position.set(x,y,z);scene.add(lamp)
+ const lamp=new T.DirectionalLight(0xfff1df,3.7);
+ lamp.position.set(5,6,3);scene.add(lamp);
+ function batchBoxes(group){
+  const sets=new Map();
+  for(const item of group.children){
+   if(!item.geometry?.isBoxGeometry&&item.geometry?.type!=='BoxGeometry')continue;
+   if(!sets.has(item.material))sets.set(item.material,[]);
+   sets.get(item.material).push(item)
+  }
+  for(const [material,parts] of sets){
+   const batch=new T.InstancedMesh(new T.BoxGeometry(),material,parts.length);
+   for(let i=0;i<parts.length;i++){
+    const item=parts[i],dim=item.geometry.parameters;
+    item.scale.set(dim.width,dim.height,dim.depth);item.updateMatrix();
+    batch.setMatrixAt(i,item.matrix);group.remove(item);item.geometry.dispose()
+   }
+   batch.computeBoundingSphere();group.add(batch)
+  }
  }
  function mesh(geometry,material,x,y,z){
   const part=new T.Mesh(geometry,material);
@@ -39,8 +54,7 @@ function studioLights(renderer){
    box(2.14,.074,.3,accent,x+side*1.43,3.15,-5.55);
    box(.19,3.35,.2,steel,x+side*.26,1.42,-5.41).rotation.z=side*.28
   }
-  const fill=new T.PointLight(side===1?0xff9950:0x36cfff,38,10);
-  fill.position.set(6*side,2.8,-4.6);scene.add(fill)
+
  }
  for(let i=-10;i<=10;i++){
   box(2.94,10,.2,steel,i*3,4,-6);
@@ -58,6 +72,7 @@ function studioLights(renderer){
  mesh(new T.CylinderGeometry(3.28,3.34,.17,96),steel,0,-.087,0);
  mesh(new T.CylinderGeometry(3.01,3.02,.022,96),dark,0,0,0);
  for(const r of [3.04,3.23])mesh(new T.TorusGeometry(r,r>3.1?.009:.024,6,128),cyan,0,.005,0).rotation.x=Math.PI/2;
+ batchBoxes(scene);
  if(renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float')){
   const pmrem=new T.PMREMGenerator(renderer);
   const map=pmrem.fromScene(scene,.035,.1,80);
@@ -69,7 +84,7 @@ function studioLights(renderer){
   const tick=mesh(new T.BoxGeometry(i%4?.022:.095,.012,.11),i%4?dark:cyan,3.14*Math.sin(a),.005,3.14*Math.cos(a));
   tick.rotation.y=a;dial.add(tick)
  }
- scene.add(dial);scene.userData.dial=dial;
+ batchBoxes(dial);scene.add(dial);scene.userData.dial=dial;
  return scene
 }
 

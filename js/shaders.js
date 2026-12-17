@@ -19,7 +19,14 @@ export function pipeline(renderer,scene,camera,tier){
  let lastRatio=renderer.getPixelRatio();
  composer.setSize(size.x,size.y);
  composer.addPass(new RenderPass(scene,camera));
+ // UnrealBloomPass downsamples its first target by two. Limit that target
+ // to 720 px on the long edge, leaving scene color and HUD at native scale.
  const bloom=new UnrealBloomPass(size.clone(),.46,.32,hdr?.94:.82);
+ const resizeBloom=bloom.setSize.bind(bloom);
+ bloom.setSize=(w,h)=>{
+  const scale=Math.min(1,1440/Math.max(w,h));
+  resizeBloom(Math.max(32,Math.floor(w*scale)),Math.max(32,Math.floor(h*scale)))
+ };
  // The bloom pass creates its own half-float targets independently of the composer.
  if(!hdr){
   for(const rt of [bloom.renderTargetBright,...bloom.renderTargetsHorizontal,...bloom.renderTargetsVertical]){
@@ -53,7 +60,7 @@ export function pipeline(renderer,scene,camera,tier){
   },
   render(boost,dt){
    if(warp){
-    warp.enabled=boost>0;
+    warp.enabled=boost>.01;
     warp.uniforms.strength.value=.085*boost
    }
    composer.render(dt)
@@ -247,4 +254,57 @@ export function prismRoad(clock,density){
     gl_FragColor=vec4(mix(vec3(.008,.005,.04),color,exp(-density*density*depth*depth)),1.);
    `+output
  })
+}
+
+export function gasGiant(){
+ return new T.ShaderMaterial({
+  vertexShader:`varying vec3 n,eye,normalView;
+   void main(){
+    n=normal;normalView=normalMatrix*normal;
+    vec4 p=modelViewMatrix*vec4(position,1.);eye=-p.xyz;
+    gl_Position=projectionMatrix*p;
+   }`,
+  fragmentShader:`varying vec3 n,eye,normalView;
+   void main(){
+    vec3 p=normalize(n);
+    float y=p.y+.019*sin(p.x*17.+p.y*3.)+.006*sin(p.z*43.+p.y*19.);
+    float bands=.48+.24*sin(y*22.)+.17*sin(y*45.)+.09*cos(y*164.);
+    vec3 col=mix(vec3(.24,.09,.56),vec3(1.,.57,.32),bands);
+    float rim=pow(1.-clamp(dot(normalize(normalView),normalize(eye)),0.,1.),3.);
+    col*=.12+max(0.,dot(p,normalize(vec3(.75,.68,-.4))));
+    gl_FragColor=vec4(col+rim*vec3(.56,.61,1.4),1.);
+   `+output
+ })
+}
+export function iceBands(){
+ return new T.ShaderMaterial({
+  transparent:true,side:T.DoubleSide,depthWrite:false,forceSinglePass:true,
+  vertexShader:`varying vec2 plane;
+   void main(){plane=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec2 plane;
+   void main(){
+    float r=length(plane);
+    float fade=smoothstep(198.,220.,r)*(1.-smoothstep(272.,302.,r));
+    float dust=.56+.13*cos(r*.46)+.09*cos(r*1.29)+.08*sin(r*3.);
+    vec3 ice=mix(vec3(.32,.25,.62),vec3(1.,.72,.39),.5+.5*cos(r*.1));
+    gl_FragColor=vec4(ice,fade*dust);
+   `+output
+ })
+}
+
+// Rotate local vertices and their normals together. Instance transforms stay static.
+export function tumble(material,clock){
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.orbitTime=clock;
+  shader.vertexShader='uniform float orbitTime;\n'+shader.vertexShader
+   .replace('#include <beginnormal_vertex>',`
+    #include <beginnormal_vertex>
+    float angle=orbitTime*(.035+.11*fract(instanceMatrix[3].x*.37));
+    mat2 spin=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+    objectNormal.xz=spin*objectNormal.xz;`)
+   .replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    transformed.xz=spin*transformed.xz;`)
+ };
+ material.customProgramCacheKey=()=> 'tumbling-stone'
 }

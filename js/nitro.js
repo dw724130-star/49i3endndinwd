@@ -89,7 +89,7 @@ export function supply(world){
    dummy.scale.setScalar(1.13*(1-T.MathUtils.smoothstep(d,240*240,310*310)));
    dummy.updateMatrix();tanks.setMatrixAt(n++,dummy.matrix)
   }
-  tanks.count=n;tanks.instanceMatrix.needsUpdate=true
+  tanks.count=n;if(n)tanks.instanceMatrix.needsUpdate=true
  }
  return {cells,target,collect,draw}
 }

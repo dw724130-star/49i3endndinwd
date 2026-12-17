@@ -122,6 +122,7 @@ export function impact(){
  note(sfx,'noise',0,t,.17,.83,0,920);
  for(const f of [594,1280,2167])note(sfx,'triangle',f,t,.133,.086,f*.84)
 }
+const ratios=[0,14,27,41,56,72,91,121];
 export function sound(c){
  if(!ctx)return;
  if(!c){
@@ -129,7 +130,7 @@ export function sound(c){
   gear=0;turbo=throttle=false;return
  }
  const t=ctx.currentTime,v=c.v;
- const ratios=[0,14,27,41,56,72,91,121];
+
  const old=gear;
  if(gear<6&&v>ratios[gear+1])gear++;
  if(gear>0&&v<ratios[gear]-2)gear--;

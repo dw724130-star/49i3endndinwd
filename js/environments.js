@@ -1,6 +1,7 @@
-import {populate,specialCircuit} from './worldLife.js?v=13';
+import {canvasMap,release,upload,stream} from './resources.js?v=15';
+import {populate,specialCircuit} from './worldLife.js?v=15';
 import * as T from 'three';
-import {orbitalSky,prismRoad,wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=13';
+import {tumble,orbitalSky,prismRoad,wind,ocean,roadSurface,skyMaterial} from './shaders.js?v=15';
 export const names=['Alpine Forest & Mountain Pass','Sunset Tropical Beach Coast','Downtown Neon Metropolis','Red Rock Desert Canyon','Orbital Rainbow Road','Foundry Works'];
 export const pads=[.09,.28,.49,.68,.86];
 export const halfWidth=17.5;
@@ -18,18 +19,16 @@ const palettes=[
  [0x252f42,0xff9748,0x775045,0xffd094,0x38383b]
 ];
 
-function texture(w,h,draw){
- const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
- draw(canvas.getContext('2d'));
- const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
- map.wrapS=map.wrapT=T.RepeatWrapping;return map
+export function roadFrame(){
+ const p=new V(),f=new V(),side=new V(),up=new V();
+ return {p,f,side,up,at(x,y=0,out=new V()){return out.copy(p).addScaledVector(side,x).addScaledVector(up,y)}}
 }
 function ridges(x,z){
  return .54*Math.sin(x+Math.cos(z))+.29*Math.sin(2.3*x-1.8*z)+.17*Math.cos(5.7*x+3.7*z)
 }
 function sculpt(key){
  const trunk=key==='bark',mesa=key==='mesa',oak=key==='oak';
- const geo=trunk||mesa?new T.CylinderGeometry(trunk?.59:.83,1,1,trunk?6:13,trunk?4:3):
+ const geo=trunk||mesa?new T.CylinderGeometry(trunk?.59:.83,1,1,trunk?5:13,trunk?3:2,trunk):
   new T.IcosahedronGeometry(1,oak?1:0);
  const pos=geo.attributes.position,tints=[];
  for(let i=0;i<pos.count;i++){
@@ -149,17 +148,78 @@ function clearance(rows){
  }
 }
 
+// One draw per prop family. Repack only when a whole 64 m cell enters or
+// leaves the frustum. Bounds include the full transformed geometry and sway.
+function sceneryBatch(scene,key,geometry,material,list){
+ const mesh=new T.InstancedMesh(geometry,material,list.length);
+ mesh.name=key;mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;
+ stream(mesh.instanceMatrix);
+ mesh.setColorAt(0,list[0][1]);stream(mesh.instanceColor);
+ scene.add(mesh);
+ const bins=new Map(),sphere=new T.Sphere();
+ geometry.computeBoundingSphere();
+ for(const item of list){
+  const m=item[0].elements;
+  const id=Math.floor(m[12]/64)*1024+Math.floor(m[14]/64);
+  if(!bins.has(id))bins.set(id,[]);
+  bins.get(id).push(item)
+ }
+ const cells=[];
+ let offset=0;
+ for(const group of bins.values()){
+  const bounds=new T.Sphere();
+  const first=offset;
+  for(const [matrix,tint] of group){
+   mesh.setMatrixAt(offset,matrix);mesh.setColorAt(offset++,tint);
+   sphere.copy(geometry.boundingSphere).applyMatrix4(matrix);
+   bounds.union(sphere)
+  }
+  bounds.radius+=key==='asteroid'?4:2;
+  cells.push({bounds,first,end:offset,visible:true})
+ }
+ const transforms=mesh.instanceMatrix.array,colors=mesh.instanceColor.array;
+ const allTransforms=transforms.slice(),allColors=colors.slice();
+ for(const cell of cells){
+  cell.transforms=allTransforms.subarray(cell.first*16,cell.end*16);
+  cell.colors=allColors.subarray(cell.first*3,cell.end*3)
+ }
+ return (eye,frustum,far)=>{
+  let dirty=false;
+  for(let i=0;i<cells.length;i++){
+   const cell=cells[i],b=cell.bounds;
+   const visible=!frustum||(eye.distanceToSquared(b.center)<(far+b.radius)**2&&frustum.intersectsSphere(b));
+   if(cell.visible!==visible){dirty=true;cell.visible=visible}
+  }
+  if(!dirty)return;
+  let count=0;
+  for(let i=0;i<cells.length;i++){
+   const cell=cells[i];if(!cell.visible)continue;
+   transforms.set(cell.transforms,count*16);colors.set(cell.colors,count*3);
+   count+=cell.end-cell.first
+  }
+  mesh.count=count;mesh.visible=count>0;
+  upload(mesh.instanceMatrix,count);upload(mesh.instanceColor,count)
+ }
+}
+
 export function buildTrack(id,q,tier=2){
  const scene=new T.Scene(),forest=id===0,beach=id===1,night=id===2,desert=id===3,space=id===4,factory=id===5;
  scene.userData.eye=new V();
  const clock={value:0},[blue,glow,haze,sunlight,soil]=palettes[id];
  let seed=844+id;
  const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ // A cached draw must not advance the scenery generator on first use only.
+ function texture(key,w,h,draw){
+  const saved=seed;
+  const map=canvasMap('road/'+key,w,h,draw,true);
+  seed=saved;
+  return map
+ }
  const nodes=layout(id);
  const wet=forest||night;
  const baseWidth=[14.6,16.4,19,17.5,17,15.8][id],bankGain=[.51,.88,.29,.69,1.2,.38][id];
  const span=(u,a,b)=>T.MathUtils.smootherstep(u,a-.014,a)*(1-T.MathUtils.smootherstep(u,b,b+.014));
- function widthAt(s){
+ function roadWidth(s){
   const u=T.MathUtils.euclideanModulo(s/length,1);
   const blend=T.MathUtils.smootherstep(Math.min(u,1-u)*length,65,174);
   const narrow=forest?3.6*(span(u,.127,.162)+span(u,.719,.758)):0;
@@ -194,46 +254,58 @@ export function buildTrack(id,q,tier=2){
  const samples=route.getSpacedPoints(N);samples.pop();
  const point=i=>samples[(i%N+N)%N];
  const tangent=samples.map((_,i)=>point(i+1).clone().sub(point(i-1)).normalize());
- // Signed change of heading per metre, positive toward frame.side.
- const curvature=tangent.map((_,i)=>{
-  const a=tangent[(i+N-1)%N],b=tangent[(i+1)%N];
-  return Math.atan2(a.x*b.z-a.z*b.x,a.x*b.x+a.z*b.z)*N/(2*length)
- });
- function curvatureAt(s){
-  const a=T.MathUtils.euclideanModulo(s/length,1)*N,i=Math.floor(a);
-  return T.MathUtils.lerp(curvature[i%N],curvature[(i+1)%N],a-i)
- }
- // A negative vertical curvature unloads the suspension at a canyon crest.
- function verticalCurve(s){
-  if(!desert)return 0;
-  const i=Math.round(T.MathUtils.euclideanModulo(s/length,1)*N);
-  return (tangent[(i+3)%N].y-tangent[(i+N-3)%N].y)*N/(6*length)
- }
- const turns=tangent.map((f,i)=>{
-  const b=tangent[(i+11)%N],a=tangent[(i+N-6)%N];return b.x*a.z-a.x*b.z
- });
- function bendAt(s){
-  const a=T.MathUtils.euclideanModulo(s/length,1)*N,i=Math.floor(a);
-  return T.MathUtils.lerp(turns[i%N],turns[(i+1)%N],a-i)
- }
- function sample(){
-  const p=new V(),f=new V(),side=new V(),up=new V();
-  return {p,f,side,up,at(x,y=0,out=new V()){return out.copy(p).addScaledVector(side,x).addScaledVector(up,y)}}
- }
- function frame(s,out=sample()){
-  const a=T.MathUtils.euclideanModulo(s/length,1)*N,i=Math.floor(a)%N,j=(i+1)%N,t=a-Math.floor(a);
-  const {p,f,side,up}=out;
-  p.copy(point(i)).lerp(point(j),t);f.copy(tangent[i]).lerp(tangent[j],t).normalize();
-  out.bend=T.MathUtils.lerp(turns[i],turns[j],t);
-  out.width=widthAt(s);
-  out.bank=T.MathUtils.clamp(out.bend*bankGain,-.18,.18);
+ // Arc-length samples have uniform spacing, so every query is O(1), even
+ // across the finish line. Duplicate row zero for the last interpolation.
+ const turns=new Float64Array(N+1),curvature=new Float64Array(N+1);
+ const widths=new Float64Array(N+1),vertical=new Float64Array(N+1);
+ const stride=13,table=new Float64Array((N+1)*stride);
+ const axis=new V(),normal=new V();
+ for(let i=0;i<=N;i++){
+  const a=tangent[(i+N-1)%N],b=tangent[(i+1)%N],f=tangent[i%N];
+  curvature[i]=Math.atan2(a.x*b.z-a.z*b.x,a.x*b.x+a.z*b.z)*N/(2*length);
+  vertical[i]=(tangent[(i+3)%N].y-tangent[(i+N-3)%N].y)*N/(6*length);
+  const before=tangent[(i+N-6)%N],after=tangent[(i+11)%N];
+  turns[i]=after.x*before.z-before.x*after.z;
+  const u=i/N,offset=i*stride;
+  widths[i]=roadWidth(u*length);
+  let bank=T.MathUtils.clamp(turns[i]*bankGain,-.18,.18);
   if(space){
-   const u=T.MathUtils.euclideanModulo(s/length,1),a=TAU*u;
    const roll=T.MathUtils.smootherstep(Math.min(u,1-u)*length,80,240);
-   out.bank=roll*(out.bank+.45*Math.sin(a*5)+.26*Math.sin(a*9))
+   bank=roll*(bank+.45*Math.sin(TAU*u*5)+.26*Math.sin(TAU*u*9))
   }
-  side.set(-f.z,0,f.x).normalize().applyAxisAngle(f,-out.bank);
-  up.copy(side).cross(f).normalize();return out
+  axis.set(-f.z,0,f.x).normalize().applyAxisAngle(f,-bank);
+  normal.copy(axis).cross(f).normalize();
+  point(i).toArray(table,offset);f.toArray(table,offset+3);
+  axis.toArray(table,offset+6);normal.toArray(table,offset+9);
+  table[offset+12]=bank
+ }
+ function station(s){
+  const u=s/length;
+  const row=(u-Math.floor(u))*N;
+  return row<N?row:0
+ }
+ function lookup(array,s){
+  const a=station(s),i=Math.floor(a);
+  return array[i]+(array[i+1]-array[i])*(a-i)
+ }
+ function curvatureAt(s){return lookup(curvature,s)}
+ function widthAt(s){return lookup(widths,s)}
+ function verticalCurve(s){return desert?vertical[Math.round(station(s))]:0}
+ function bendAt(s){return lookup(turns,s)}
+ function read(out,k,t){
+  const j=k+stride;
+  out.set(table[k]+(table[j]-table[k])*t,
+   table[k+1]+(table[j+1]-table[k+1])*t,
+   table[k+2]+(table[j+2]-table[k+2])*t)
+ }
+ function frame(s,out=roadFrame()){
+  const a=station(s),i=Math.floor(a),t=a-i,k=i*stride;
+  read(out.p,k,t);read(out.f,k+3,t);read(out.side,k+6,t);read(out.up,k+9,t);
+  out.f.normalize();out.side.normalize();out.up.normalize();
+  out.bend=turns[i]+(turns[i+1]-turns[i])*t;
+  out.width=widths[i]+(widths[i+1]-widths[i])*t;
+  out.bank=table[k+12]+(table[k+stride+12]-table[k+12])*t;
+  return out
  }
  const rows=Array.from({length:N+1},(_,i)=>frame(i*length/N));
  const ceiling=clearance(rows);
@@ -253,24 +325,28 @@ export function buildTrack(id,q,tier=2){
   const disc=new T.Mesh(new T.SphereGeometry(beach?36:19,24,16),new T.MeshBasicMaterial({color:new C(5,3,1),fog:false}));
   disc.position.copy(sun).multiplyScalar(900);dome.add(disc)
  }
- const light=new T.DirectionalLight(sunlight,night?1.1:forest?1.65:2.85);
- light.castShadow=true;
- Object.assign(light.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:135});
- light.shadow.mapSize.setScalar([512,1024,2048][q]);light.shadow.normalBias=.028;
- const fill=new T.DirectionalLight(night?0xfb54ff:0xffefda,night?1:1.46);
- fill.position.copy(rows[0].f).multiplyScalar(-1).addScaledVector(rows[0].side,-1).setY(.7);
- scene.add(light,light.target,fill,new T.HemisphereLight(night?0x91a5ff:0xdfedff,soil,night?1.25:1.58));
+ const light=new T.DirectionalLight(sunlight,night?1.3:forest?1.9:3.05);
+ light.castShadow=q>0;
+ Object.assign(light.shadow.camera,{left:-12,right:12,top:12,bottom:-12,near:34,far:90});
+ light.shadow.camera.updateProjectionMatrix();
+ light.shadow.mapSize.setScalar([512,512,1024][q]);light.shadow.normalBias=.028;
+ const shadowRight=new V(sun.z,0,-sun.x).normalize(),shadowUp=new V().crossVectors(sun,shadowRight);
+ const texel=24/light.shadow.mapSize.x;
+ function snap(focus,axis){
+  const d=focus.dot(axis);return Math.round(d/texel)*texel-d
+ }
+ scene.add(light,light.target,new T.HemisphereLight(night?0xaea3ff:0xf0f3ff,soil,night?2.05:2.46));
 
  function mesh(pos,mat,idx,col,uv){
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   if(idx)g.setIndex(idx);
   if(col)g.setAttribute('color',new T.Float32BufferAttribute(col,3));
   if(uv)g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-  g.computeVertexNormals();const m=new T.Mesh(g,mat);m.receiveShadow=true;scene.add(m);return m
+  g.computeVertexNormals();const m=new T.Mesh(g,mat);scene.add(m);return m
  }
  // Share GPU attributes across sectors, with a tight sphere per draw range.
  // Preserve common vertex normals at the seams, including the closing row.
- const pools=[];
+ const pools=[],scenery=[];
  function sectors(source,indicesPerRow){
   const g=source.geometry,position=g.attributes.position,index=g.index;
   const point=new V(),box=new T.Box3();
@@ -326,7 +402,7 @@ export function buildTrack(id,q,tier=2){
   mesh(pos,ocean(clock,Math.max(2,tier)),idx,null,uv)
  }
  function grain(scale,base,variance){
-  const map=texture(256,256,ctx=>{
+  const map=texture("grain"+scale,256,256,ctx=>{
    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,256,256);
    for(let i=0;i<26000;i++){
     const n=Math.round(base-variance*rnd());ctx.fillStyle='rgb('+n+','+n+','+n+')';
@@ -338,7 +414,7 @@ export function buildTrack(id,q,tier=2){
  }
  const asphalt=space?{prism:true}:grain(.26,239,99),marking=grain(.76,249,68),curb=grain(.51,214,139);
  if(!space){
-  asphalt.map=texture(512,256,ctx=>{
+  asphalt.map=texture("rubber",512,256,ctx=>{
    ctx.fillStyle='#fff';ctx.fillRect(0,0,512,256);
    for(let i=0;i<4000;i++){
     ctx.fillStyle='rgba(12,14,20,.032)';
@@ -490,11 +566,11 @@ export function buildTrack(id,q,tier=2){
  for(const {pos,idx,uv,colors,props} of ribbons.values()){
   const mat=props.prism?prismRoad(clock,scene.fog.density):new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,...props});
   if(!space&&tier>=3&&props.bumpMap===asphalt.bumpMap)roadSurface(mat);
-  mesh(pos,mat,idx,colors,uv)
+  mesh(pos,mat,idx,colors,uv).receiveShadow=light.castShadow&&!!props.bumpMap&&props.bumpMap===asphalt.bumpMap
  }
  ribbons.clear();
  const batches=new Map(),dummy=new T.Object3D();
- const natural=new Set(['rock','mesa','pine','bark','leaf','oak','cyanTower','pinkTower','tire']);
+ const natural=new Set(['asteroid','rock','mesa','pine','bark','leaf','oak','cyanTower','pinkTower','tire']);
  function inst(type,color,p,size,yaw=0,pitch=0,roll=0,structure=false){
   // Ground props have a radius in XZ. Deck markings, rails and gantries
   // are structural parts of the road and use their own road-relative offsets.
@@ -758,34 +834,76 @@ export function buildTrack(id,q,tier=2){
   const r=frame(j-.5);
   inst('box',(i+j)%2?0xffffff:0x121522,r.at(i+.5,.05),[1,.04,1],Math.atan2(r.f.x,r.f.z),-Math.asin(r.f.y),-r.bank)
  }
- const life=space||factory?specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}):
+ const life=space||factory?specialCircuit({scene,space,frame,length,inst,rnd,dome,clock,texture}):
   populate(scene,id,rows,inst,length,rnd,frame,ground);
  for(const [key,list] of batches){
   let geo,mat;
-  if(key==='pine')geo=canopy();
+  if(key==='asteroid'){
+   geo=new T.IcosahedronGeometry(1,2);
+   const pos=geo.attributes.position,v=new V();
+   for(let i=0;i<pos.count;i++){
+    v.fromBufferAttribute(pos,i);
+    const n=ridges(v.x*4+v.y*1.7,v.z*4.8-v.y);
+    v.multiplyScalar(.82+.18*n);
+    pos.setXYZ(i,v.x,v.y,v.z)
+   }
+   geo.computeVertexNormals();
+   mat=new T.MeshStandardMaterial({flatShading:true,roughness:.86});
+   tumble(mat,clock)
+  }else if(key==='beacon'||key==='cowl'){
+   geo=new T.TorusGeometry(1,key==='cowl'?.104:.026,8,48);
+   mat=key==='beacon'?new T.MeshBasicMaterial({color:new C(3,3,3)}):new T.MeshStandardMaterial({metalness:.6,roughness:.36})
+  }else if(key==='dish'){
+   geo=new T.LatheGeometry([new T.Vector2(.01,0),new T.Vector2(.48,.1),new T.Vector2(.82,.34),new T.Vector2(1,.58)],20);
+   mat=new T.MeshStandardMaterial({side:T.DoubleSide,metalness:.47,roughness:.42})
+  }else if(key==='pine')geo=canopy();
   else if(key==='cone')geo=new T.ConeGeometry(1,1,12);
   else if(key==='leaf')geo=frond();
-  else if(key==='tire')geo=new T.TorusGeometry(.72,.28,6,14).rotateX(Math.PI/2);
+  else if(key==='tire')geo=new T.TorusGeometry(.72,.28,5,10).rotateX(Math.PI/2);
   else if(key==='shaft')geo=new T.CylinderGeometry(.45,1,1,12,1,true);
   else if(['bark','mesa','rock','oak'].includes(key))geo=sculpt(key);
   else if(key==='pole')geo=new T.CylinderGeometry(1,1,1,night?5:8,1,night);
 
   else geo=new T.BoxGeometry();
-  if(key==='shaft'){
-   const map=texture(8,128,ctx=>{
+  if(key==='corrugated'){
+   const map=texture(key,128,128,ctx=>{
+    for(let x=0;x<128;x++){
+     const v=Math.round(145+64*Math.cos(x*Math.PI/8)+rnd()*16);
+     ctx.fillStyle='rgb('+v+','+v+','+v+')';ctx.fillRect(x,0,1,128)
+    }
+    ctx.fillStyle='#444859';ctx.fillRect(0,0,128,3);
+    ctx.fillStyle='#deded9';
+    for(let x=0;x<128;x+=16)ctx.fillRect(x,5,2,2)
+   });
+   map.repeat.set(3,4);
+   mat=new T.MeshStandardMaterial({map,bumpMap:map,bumpScale:.15,metalness:.36,roughnessMap:map})
+  }else if(key==='furnace'){
+   const map=texture(key,128,128,ctx=>{
+    const heat=ctx.createLinearGradient(0,0,0,128);
+    heat.addColorStop(0,'#660915');heat.addColorStop(.6,'#ff5a04');heat.addColorStop(1,'#ffdf60');
+    ctx.fillStyle=heat;ctx.fillRect(0,0,128,128);
+    for(let i=0;i<100;i++){
+     ctx.fillStyle='rgba(255,238,128,.26)';ctx.fillRect(rnd()*128,128*rnd(),2,5*rnd())
+    }
+    ctx.fillStyle='#1d151b';
+    for(let x=0;x<128;x+=16)ctx.fillRect(x,0,3,128)
+   });
+   mat=new T.MeshBasicMaterial({map,color:new C(2.8,1.8,1.1)})
+  }else if(key==='shaft'){
+   const map=texture(key,8,128,ctx=>{
     const g=ctx.createLinearGradient(0,0,0,128);g.addColorStop(0,'#fff');g.addColorStop(1,'rgba(255,255,255,0)');
     ctx.fillStyle=g;ctx.fillRect(0,0,8,128)
    });
    mat=new T.MeshBasicMaterial({map,transparent:true,opacity:.14,blending:T.AdditiveBlending,depthWrite:false})
   }else if(key==='grate'){
-   const map=texture(64,64,ctx=>{
+   const map=texture(key,64,64,ctx=>{
     ctx.fillStyle='#555765';ctx.fillRect(0,0,64,64);ctx.fillStyle='#d4d7ee';
     for(let i=0;i<64;i+=8)ctx.fillRect(i,0,2,64);
     ctx.fillRect(0,0,64,4)
    });
    map.repeat.set(4,6);mat=new T.MeshStandardMaterial({map,bumpMap:map,bumpScale:.08})
   }else if(key==='hazard'||key.startsWith('brake')){
-   const map=texture(256,128,ctx=>{
+   const map=texture(key,256,128,ctx=>{
     ctx.fillStyle=key==='hazard'?'#ff9a05':'#ffffff';ctx.fillRect(0,0,256,128);
     ctx.fillStyle='#121621';ctx.textAlign='center';ctx.font='900 84px Arial';
     ctx.fillText(key==='hazard'?'HOT':key.slice(5)+'m',128,95,236);
@@ -793,7 +911,7 @@ export function buildTrack(id,q,tier=2){
    });
    mat=new T.MeshBasicMaterial({map})
   }else if(key==='rock'||key==='mesa'){
-   const strata=texture(128,128,ctx=>{
+   const strata=texture('strata',128,128,ctx=>{
     for(let y=0;y<128;y++){
      const shade=165+Math.floor(rnd()*60+29*Math.sin(y*.39));
      ctx.fillStyle='rgb('+shade+','+shade+','+shade+')';ctx.fillRect(0,y,128,1)
@@ -801,23 +919,23 @@ export function buildTrack(id,q,tier=2){
    });
    strata.colorSpace=T.NoColorSpace;
    mat=new T.MeshStandardMaterial({vertexColors:true,flatShading:true,bumpMap:strata,bumpScale:.095,roughnessMap:strata})
-  }else if(key==='oak')mat=new T.MeshStandardMaterial({vertexColors:true,flatShading:true});
+  }else if(key==='oak')mat=new T.MeshLambertMaterial({vertexColors:true});
   else if(key==='bark'){
-   const map=texture(64,128,ctx=>{
+   const map=texture(key,64,128,ctx=>{
     ctx.fillStyle='#ecd5b3';ctx.fillRect(0,0,64,128);
     for(let i=0;i<160;i++){
      ctx.fillStyle=i%2?'#765443':'#b68a69';ctx.fillRect(rnd()*64,rnd()*128,1+rnd()*2,4+rnd()*29)
     }
    });
-   map.repeat.set(2,4);mat=new T.MeshStandardMaterial({map})
+   map.repeat.set(2,4);mat=new T.MeshLambertMaterial({map})
   }else if(key==='windows'||key.endsWith('Tower')){
-   const map=texture(128,256,ctx=>{
+   const map=texture(key,128,256,ctx=>{
     ctx.fillStyle='#10152d';ctx.fillRect(0,0,128,256);
     for(let x=0;x<128;x+=16)for(let y=0;y<256;y+=8){
      ctx.fillStyle=rnd()<.47?'#29335d':rnd()<.75?'#86ddff':'#ffd6a5';ctx.fillRect(x+2,y+2,12,4)
     }
    });
-   const mask=texture(128,256,ctx=>{
+   const mask=texture('mask/'+key,128,256,ctx=>{
     ctx.fillStyle='#000';ctx.fillRect(0,0,128,256);ctx.fillStyle='#fff';
     for(let x=0;x<128;x+=16)for(let y=0;y<256;y+=8)if(rnd()<.5)ctx.fillRect(x+2,y+2,12,4)
    });
@@ -838,7 +956,7 @@ export function buildTrack(id,q,tier=2){
     mat.customProgramCacheKey=()=> 'neon-facade'
    }
   }else if(key.startsWith('mile')){
-   const map=texture(128,160,ctx=>{
+   const map=texture(key,128,160,ctx=>{
     ctx.fillStyle='#f5fff9';ctx.fillRect(0,0,128,160);
     ctx.fillStyle='#125639';ctx.fillRect(4,4,120,152);
     ctx.fillStyle='#ffffff';ctx.font='bold 31px Arial';ctx.textAlign='center';ctx.fillText('MILE',64,44);
@@ -846,7 +964,7 @@ export function buildTrack(id,q,tier=2){
    });
    mat=new T.MeshBasicMaterial({map})
   }else if(key==='sign'){
-   const map=texture(512,128,ctx=>{
+   const map=texture(key+night,512,128,ctx=>{
     ctx.fillStyle='#0a1024';ctx.fillRect(0,0,512,128);
     ctx.font='italic 900 78px Arial';ctx.textAlign='center';
     ctx.fillStyle=night?'#ff30d1':'#ccff33';ctx.fillText('RIDGE',133,92);
@@ -854,40 +972,27 @@ export function buildTrack(id,q,tier=2){
    });
    mat=new T.MeshBasicMaterial({map,color:new C(3,3,3)})
   }else if(key==='glow')mat=new T.MeshBasicMaterial({color:new C(3,3,3)});
-  else mat=new T.MeshStandardMaterial({flatShading:true,side:key==='leaf'?T.DoubleSide:T.FrontSide});
+  else if(!mat)mat=new T.MeshLambertMaterial({side:key==='leaf'?T.DoubleSide:T.FrontSide});
   if(tier>=2&&(key==='leaf'||key==='pine'||key==='oak'))wind(mat,clock);
-  // Static spatial batches avoid instance-buffer uploads on the race loop.
-  // Keep small sets together to bound the draw-call cost of street furniture.
-  const cells=new Map();
-  for(const item of list){
-   const m=item[0].elements;
-   const cell=list.length<900?0:Math.floor(m[12]/224)*1024+Math.floor(m[14]/224);
-   if(!cells.has(cell))cells.set(cell,[]);
-   cells.get(cell).push(item)
-  }
-  for(const group of cells.values()){
-   const batch=new T.InstancedMesh(geo,mat,group.length);
-   batch.name=key;
-   for(let i=0;i<group.length;i++){
-    batch.setMatrixAt(i,group[i][0]);batch.setColorAt(i,group[i][1])
-   }
-   batch.computeBoundingSphere();
-   // Include the vertex shader's branch displacement in the culling volume.
-   if(key==='leaf'||key==='pine'||key==='oak')batch.boundingSphere.radius+=1.5;
-   batch.receiveShadow=true;
-   scene.add(batch);pools.push(batch)
-  }
+  scenery.push(sceneryBatch(scene,key,geo,mat,list))
  }
  batches.clear();
  const fogDistance=2.55/scene.fog.density;
- function update(p,dt){
+ // Static scene graph nodes need no per-frame transform composition.
+ for(const o of scene.children)if(o!==dome&&o!==light&&o!==light.target){
+  o.updateMatrix();o.matrixAutoUpdate=false
+ }
+ function update(p,dt,focus=p,frustum){
+  for(let i=0;i<scenery.length;i++)scenery[i](p,frustum,fogDistance);
   for(const batch of pools){
    const {center,radius}=batch.isInstancedMesh?batch.boundingSphere:batch.geometry.boundingSphere;
    batch.visible=center.distanceToSquared(p)<(fogDistance+radius)**2
   }
   scene.userData.eye.copy(p);clock.value+=dt;
-  life(p,clock.value);
-  dome.position.copy(p);light.position.copy(p).addScaledVector(sun,62);light.target.position.copy(p)
+  life(p,clock.value,frustum);
+  dome.position.copy(p);
+  light.target.position.copy(focus).addScaledVector(shadowRight,snap(focus,shadowRight)).addScaledVector(shadowUp,snap(focus,shadowUp));
+  light.position.copy(light.target.position).addScaledVector(sun,62)
  }
  return {scene,frame,bendAt,curvatureAt,widthAt,verticalCurve,length,update,night,wet,space,factory,sheltered,samples,
   visibilitySq:6.25/scene.fog.density**2,lighting:{top,bottom,sun,night}}
@@ -902,5 +1007,5 @@ export function dispose(root){
   if(o.shadow)resources.add(o.shadow);
   for(const m of [o.material].flat())if(m){resources.add(m);for(const v of Object.values(m))if(v?.isTexture)resources.add(v)}
  });
- resources.forEach(r=>r.dispose());root.removeFromParent()
+ resources.forEach(release);root.removeFromParent()
 }

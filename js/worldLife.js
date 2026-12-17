@@ -1,4 +1,7 @@
+import {upload,stream} from './resources.js?v=15';
 import * as T from 'three';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {gasGiant,iceBands} from './shaders.js?v=15';
 
 const tau=2*Math.PI,white=0xfff4de,steel=0x455468,wood=0x95532e,cyan=0x39eeff,red=0xf03239;
 const jerseys=[red,cyan,0xffc217,0x9447ee,0x51e573,white];
@@ -219,29 +222,43 @@ export function populate(scene,id,rows,inst,length,rnd,frame,ground){
   })
  }
  const crowd=animate(scene,motions),traffic=id===2?airTraffic(scene,frame,length):null;
- return (eye,t)=>{crowd(eye,t);if(traffic)traffic(t)}
+ return (eye,t,frustum)=>{crowd(eye,t,frustum);if(traffic)traffic(t)}
 }
 
-function animate(scene,motions,range=180){
- const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),3072);
- mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.setColorAt(0,new T.Color());
- mesh.instanceColor.setUsage(T.DynamicDrawUsage);mesh.frustumCulled=false;scene.add(mesh);
- const dummy=new T.Object3D(),color=new T.Color();
- let count,base;
- function part(c,x,y,z,w,h,d,pitch=0,roll=0){
-  if(count>=mesh.instanceMatrix.count)return;
-  dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.rotation.set(pitch,0,roll);
-  dummy.updateMatrix();mesh.setMatrixAt(count,dummy.matrix.premultiply(base));mesh.setColorAt(count++,color.setHex(c))
+function animate(scene,motions,range=180,industrial=false){
+ const dummy=new T.Object3D(),color=new T.Color(),pools={};
+ function pool(key,geometry,material,capacity){
+  const mesh=new T.InstancedMesh(geometry,material,capacity);
+  mesh.name='Moving '+key;mesh.count=0;mesh.frustumCulled=false;
+  stream(mesh.instanceMatrix);mesh.setColorAt(0,color);
+  stream(mesh.instanceColor);scene.add(mesh);pools[key]=mesh
  }
- return (eye,t)=>{
-  count=0;
+ const steelFinish=industrial?new T.MeshStandardMaterial({metalness:.42,roughness:.39}):null;
+ pool('body',industrial?new RoundedBoxGeometry(1,1,1,1,.088):new T.BoxGeometry(),
+  industrial?steelFinish:new T.MeshLambertMaterial(),industrial?1100:3072);
+ if(industrial){
+  pool('rod',new T.CylinderGeometry(.5,.5,1,12),steelFinish,512);
+  pool('hook',new T.TorusGeometry(.5,.115,8,18,Math.PI*1.62),steelFinish,32);
+  pool('light',new RoundedBoxGeometry(1,1,1,1,.12),new T.MeshBasicMaterial({color:new T.Color(3,3,3)}),256)
+ }
+ const batches=Object.values(pools),bounds=new T.Sphere(new T.Vector3(),industrial?32:55);
+ let base;
+ function part(c,x,y,z,w,h,d,pitch=0,roll=0,key='body'){
+  const mesh=pools[key];
+  if(mesh.count>=mesh.instanceMatrix.count)return;
+  dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.rotation.set(pitch,0,roll);
+  dummy.updateMatrix();mesh.setMatrixAt(mesh.count,dummy.matrix.premultiply(base));mesh.setColorAt(mesh.count++,color.setHex(c))
+ }
+ return (eye,t,frustum)=>{
+  for(const mesh of batches)mesh.count=0;
   for(const node of motions){
    if(eye.distanceToSquared(node.center)>range*range)continue;
+   bounds.center.copy(node.center);
+   if(frustum&&!frustum.intersectsSphere(bounds))continue;
    base=node.anchor;node.draw(t,part)
   }
-  mesh.count=count;
-  for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
-   attr.clearUpdateRanges();if(count)attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true
+  for(const mesh of batches){
+   upload(mesh.instanceMatrix,mesh.count);upload(mesh.instanceColor,mesh.count)
   }
  }
 }
@@ -251,10 +268,14 @@ function airTraffic(scene,frame,length,orbital=false){
  const count=orbital?36:108,dummy=new T.Object3D(),row=frame(0),tint=new T.Color();
  function pool(g,mat,n){
   const mesh=new T.InstancedMesh(g,mat,n);
-  mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh);return mesh
+  mesh.frustumCulled=false;stream(mesh.instanceMatrix);scene.add(mesh);return mesh
  }
- const wings=orbital?pool(new T.BoxGeometry(),new T.MeshStandardMaterial({color:0x9faeff,metalness:.52}),count*2):null;
- const hull=pool(new T.SphereGeometry(1,9,5),new T.MeshStandardMaterial({metalness:.67,roughness:.24}),count);
+ const alloy=new T.MeshStandardMaterial({metalness:.55,roughness:.29});
+ const profile=[[0,-1],[.82,-.99],[1,-.55],[.78,.21],[.32,.83],[0,1]];
+ const hull=pool(orbital?new T.LatheGeometry(profile.map(([x,y])=>new T.Vector2(x,y)),10).rotateX(Math.PI/2):
+  new T.SphereGeometry(1,9,5),alloy,count);
+ const wings=orbital?pool(new RoundedBoxGeometry(1,1,1,1,.12),alloy,count*2):null;
+ const engines=orbital?pool(new T.CylinderGeometry(.69,1,1,10).rotateX(Math.PI/2),alloy,count*2):null;
  const glass=pool(new T.SphereGeometry(1,8,4),new T.MeshStandardMaterial({color:0x081841,metalness:.72,roughness:.1}),count);
  const jets=pool(new T.SphereGeometry(1,6,3),new T.MeshBasicMaterial(),count*2);
  const trails=pool(new T.ConeGeometry(1,1,6).rotateX(-Math.PI/2),new T.MeshBasicMaterial({
@@ -277,52 +298,69 @@ function airTraffic(scene,frame,length,orbital=false){
    frame((i+.22*Math.sin(i))*length/count+dir*(orbital?58+lane*18:26+lane*10)*t,row);
    rotation.set(-Math.asin(row.f.y),Math.atan2(row.f.x,row.f.z),-row.bank,'YXZ');
    if(orbital){
-    rotation.z=0;
+    rotation.z=.16*Math.sin(i+t*.55);
+    if(dir<0){rotation.y+=Math.PI;rotation.x*=-1}
     point.copy(row.p).addScaledVector(row.side,(lane-1)*42).setY(row.p.y+37+10*Math.sin(i+t*.41))
    }else row.at((lane-1)*10+2*Math.sin(i*37),20+7*lane+Math.sin(i+t),point);
    anchor.makeRotationFromEuler(rotation).setPosition(point);
-   part(hull,i,0,0,0,1.68,.51,3.5);part(glass,i,0,.39,dir*.14,1.04,.54,1.94);
+   part(hull,i,0,0,0,1.68,.51,orbital?5.4:3.5);
+   part(glass,i,0,.39,orbital?.77:dir*.14,1.04,.54,1.94);
    for(let j=0;j<2;j++){
     const x=j?1.08:-1.08;
-    if(wings)part(wings,i*2+j,2.3*x,0,-dir,4.8,.21,1.68,dir*x*.49);
+    if(orbital){
+     part(wings,i*2+j,2.34*x,0,-1.53,5.7,.21,1.88,x*.59);
+     part(engines,i*2+j,2.1*x,.08,-2.8,.61,.61,3.9);
+     part(jets,i*2+j,2.1*x,.08,-4.81,.53,.53,.27);
+     part(trails,i*2+j,2.1*x,.08,-10.75,.44,.44,12);
+     continue
+    }
     part(jets,i*2+j,x,-.03,-dir*2.44,.34,.26,.64);
-    part(trails,i*2+j,x,-.03,-dir*(orbital?9:5.56),.205,.145,orbital?13:5.6)
+    part(trails,i*2+j,x,-.03,-dir*5.56,.205,.145,5.6)
    }
   }
-  if(wings)wings.instanceMatrix.needsUpdate=true;
+  if(wings)wings.instanceMatrix.needsUpdate=engines.instanceMatrix.needsUpdate=true;
   hull.instanceMatrix.needsUpdate=glass.instanceMatrix.needsUpdate=jets.instanceMatrix.needsUpdate=trails.instanceMatrix.needsUpdate=true
  }
 }
 
 // Static bays share the circuit batches. Only moving parts upload transforms.
-export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
+export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock,texture}){
  const motions=[],vents=[],orange=0xff831b,iron=0x212939;
  if(space){
   dome.renderOrder=-5;
-  const planet=new T.Mesh(new T.SphereGeometry(171,64,40),new T.ShaderMaterial({
-   vertexShader:`varying vec3 n;void main(){n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-   fragmentShader:`varying vec3 n;
-    void main(){
-     float y=n.y+.018*sin(n.x*17.+n.y*3.);
-     float bands=.48+.24*sin(y*22.)+.17*sin(y*45.)+.09*cos(y*164.);
-     vec3 col=mix(vec3(.24,.09,.56),vec3(1.,.57,.32),bands);
-     gl_FragColor=vec4(col*(.12+max(0.,dot(n,normalize(vec3(.75,.68,-.4))))),1.);
-     #include <colorspace_fragment>
-    }`
-  }));
+  const planet=new T.Mesh(new T.SphereGeometry(171,64,40),gasGiant());
   planet.position.set(-226,184,650);planet.rotation.set(.24,0,.36);dome.add(planet);
-  for(const [a,b] of [[215,224],[229,283],[288,291]]){
-   const ring=new T.Mesh(new T.RingGeometry(a,b,128),new T.MeshBasicMaterial({
-    color:0xffc89a,side:T.DoubleSide,transparent:true,opacity:.54,depthWrite:false,fog:false
-   }));
+  const ice=iceBands();
+  for(const [a,b] of [[198,224],[226,263],[268,287],[290,302]]){
+   const ring=new T.Mesh(new T.RingGeometry(a,b,160),ice);
    ring.rotation.x=Math.PI/2;planet.add(ring)
   }
+  const craters=texture('moon',512,256,ctx=>{
+   ctx.fillStyle='#b2adbf';ctx.fillRect(0,0,512,256);
+   for(let j=0;j<720;j++){
+    const x=rnd()*512,y=rnd()*256,r=1+17*rnd()**5;
+    const g=ctx.createRadialGradient(x-r*.16,y-r*.16,0,x,y,r);
+    g.addColorStop(0,'#615b72');g.addColorStop(.57,'#898096');
+    g.addColorStop(.71,'#ddd9df');g.addColorStop(1,'rgba(176,165,186,0)');
+    ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2)
+   }
+  });
+  const moons=new T.InstancedMesh(new T.SphereGeometry(1,48,28),
+   new T.MeshStandardMaterial({map:craters,bumpMap:craters,bumpScale:2.4,roughness:1,fog:false}),3);
+  const moon=new T.Object3D();
+  [[329,149,624,55],[-545,165,-341,102],[580,36,-360,37]].forEach(([x,y,z,size],i)=>{
+   moon.position.set(x,y,z);moon.scale.setScalar(size);moon.rotation.y=i*1.8;moon.updateMatrix();
+   moons.setMatrixAt(i,moon.matrix)
+  });
+  dome.add(moons);
   const fly=airTraffic(scene,frame,length,true);
   for(let s=0;s<length;s+=44){
    const r=frame(s),yaw=Math.atan2(r.f.x,r.f.z);
-   for(let j=0;j<5;j++){
-    const p=r.at((rnd()<.5?-1:1)*(76+215*rnd()),rnd()*310-155),w=2+17*rnd()**3;
-    inst('rock',0x8477a0,p,[w,w*.77,w*.91],rnd()*tau)
+   const center=r.at((rnd()<.5?-1:1)*(87+175*rnd()),rnd()*252-126);
+   for(let j=0;j<6;j++){
+    const p=center.clone().add(new T.Vector3(rnd()-.5,rnd()-.5,rnd()-.5).multiplyScalar(65));
+    const w=j?1+8*rnd()**2:11+10*rnd();
+    inst('asteroid',[0x988495,0x888db6,0x6a688a][j%3],p,[w,w*(.57+.37*rnd()),w*.89],rnd()*tau)
    }
    for(const k of [-1,1]){
     const beam=(x,y,w,h,roll)=>inst('box',steel,r.at(k*x,y),[w,h,1.4],yaw,-Math.asin(r.f.y),-r.bank+k*roll,true);
@@ -330,7 +368,13 @@ export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
     if(s%264===0){
      beam(23,4,1.3,32,0);beam(26,4,1.3,32,0);
      for(let j=0;j<8;j++)beam(24.5,j*4-10,5,.55,j%2?.92:-.92);
-     inst('glow',cyan,r.at(k*24.5,20),[4.8,.67,2],yaw)
+     const mount=(type,color,x,h,size,pitch=0)=>inst(type,color,r.at(k*x,h),size,yaw,-Math.asin(r.f.y)+pitch,-r.bank,true);
+     mount('glow',cyan,24.5,20,[4.8,.67,2]);
+     mount('dish',0xbacbdf,24.5,20.6,[4.8,4.8,4.8],-.65);
+     mount('pole',steel,24.5,22.3,[.19,5,.19]);
+     mount('glow',0xff3474,24.5,25,[.7,.7,.7]);
+     mount('beacon',k>0?cyan:0xff69d6,24.5,11,[5.5,5.5,5.5]);
+     for(const h of [-8,2,12])beam(24.5,h,4.6,.51,0)
     }
     inst('glow',k===1?cyan:0xff54ef,r.at(k*18,3.6),[.9,.67,1.7],yaw,0,0,true)
    }
@@ -348,13 +392,21 @@ export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
   for(const side of [-1,1]){
    const x=side*22;
    box(x,8,0,.55,25,1.8);
+   for(const h of [1,8.6,16.5])box(x,h,0,1.63,.4,2.62,orange);
+   for(const z of [-.72,.72])box(x-k*.36,5,z,.17,7,.27,0x949cab);
    for(const z of [-1,1])box(x,8,z,1.35,25,.21,iron);
    box(x*.79,16,0,13,.56,1,orange,'box',side*.78);
    box(x,9,0,4,.49,30,steel,'grate');
    for(let j=-2;j<=2;j++)box(side*20,9.9,j*6,.14,1.7,.14,orange);
    box(side*20,10.7,0,.15,.14,30,orange);
    box(side*19.8,8.62,0,.38,.28,8,0xff941c,'glow');
-   box(side*34,7,0,1,29,32,iron,'grate');
+   box(side*20,10.1,0,.12,.1,30,orange);
+   box(side*34,7,0,1,29,32,0x7a8296,'corrugated');
+   if((i+side)%3===0){
+    box(side*33,5,0,1.2,7,15,steel);
+    box(side*32.3,5,0,.43,5.8,13.4,white,'furnace');
+    for(const z of [-7,7])box(side*32,5,z,.62,7,.56,orange)
+   }
    box(side*33,4,0,.32,.5,30,orange,'glow');
    for(let j=-1;j<=1;j++){
     const floor=frame((i+j/3)*length/bays);
@@ -362,7 +414,8 @@ export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
    }
   }
   box(0,20,0,46,1.1,1.3);
-  for(let j=-5;j<=5;j++)box(j*4,18.85,0,5,.24,.66,steel,'box',j%2?.58:-.58);
+  for(let j=-5;j<=5;j++)for(const sign of [-1,1])
+   box(j*4,18.85,sign*.31,4.72,.21,.42,steel,'box',sign*.56);
   box(0,17.6,0,44,.35,.86);
   if(i%3)box(0,21,0,44,.51,29,iron,'grate');
   else{
@@ -371,45 +424,72 @@ export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
    vents.push(...r.at(k*19.7,1).toArray());
    box(-k*19.7,4,0,4,3,.26,white,'hazard')
   }
-  const x=k*25;
+  const x=k*26.8;
   switch(i%5){
    case 0:
-    for(const z of [-4,4])box(x,6,z,.74,14,.74,white);
-    box(x,11,0,7,2,9,orange);box(x,1.6,0,7,.32,7,orange,'glow');
+    for(const z of [-4,4])for(const dx of [-3,3]){
+     box(x+dx,6,z,.33,12,.33,0xc8d2df,'pole');
+     box(x+dx,10,z,.59,3,.59,iron,'pole')
+    }
+    box(x,11,0,8,2,10,orange);box(x,1.6,0,7,.32,7,orange,'glow');
+    box(x,9.6,0,1.6,2.4,1.6,iron,'pole');
     moving((t,part)=>{
-     const h=3.1+4*Math.abs(Math.sin(t*1.7+i));
-     part(steel,x,h+2,0,2,5,2);part(orange,x,h,0,7,2.5,7)
+     const h=2.82+4*Math.sin(t*1.7+i)**2;
+     part(0xc3d5df,x,(h+10)/2,0,2.1,10-h,2.1,0,0,'rod');
+     part(orange,x,h,0,7.6,1.49,8.8);part(steel,x,h-.88,0,6.85,.58,6.85);
+     part(0xffbe43,x-k*3.82,h,0,.09,.17,7.6,0,0,'light')
     });break;
    case 1:
+    box(x,1.4,0,1.42,1.38,1.42,iron,'pole');
     moving((t,part)=>{
-     let a=x,b=1;
+     let a=x,b=2;
      for(let j=0;j<3;j++){
-      const angle=[.36,1.42,2.62][j]+.45*Math.sin(t*1.6+i+j);
-      const dx=-k*3*Math.sin(angle),dy=3*Math.cos(angle);
-      part(iron,a,b,0,1.4,1.4,1.55);
-      part(orange,a+dx/2,b+dy/2,0,1,3,1,k*angle);
+      const angle=(j===0?.36:j===1?1.42:2.62)+.42*Math.sin(t*1.6+i+j);
+      const dx=-k*2.65*Math.sin(angle),dy=2.65*Math.cos(angle);
+      part(iron,a,b,0,1.42,1.65,1.42,Math.PI/2,0,'rod');
+      part(0xd9dee7,a,b,0,.76,1.77,.76,Math.PI/2,0,'rod');
+      part(orange,a+dx/2,b+dy/2,0,.91,2.64,1,k*angle);
       a+=dx;b+=dy
      }
-     part(white,a,b,0,1.65,.56,1)
+     part(iron,a,b-.29,0,.52,.94,.52,0,0,'rod');
+     const flash=.28+.25*Math.sin(17*t+i)**4;
+     part(cyan,a,b-.85,0,flash,flash,flash,0,0,'light')
     });break;
    case 2:
-    box(x,6,0,2,2,2,orange);
+    for(const dx of [0,1.1]){
+     const pos=new T.Vector3(x+k*dx,6.8,0).applyMatrix4(anchor);
+     inst('cowl',dx?orange:steel,pos,[5.31,5.31,5.31],yaw+Math.PI/2,0,0,true)
+    }
+    box(x,6.8,0,2.3,2.1,2.1,orange);
+    box(x-k*1.2,6.8,0,.19,.65,.65,0xffcc46,'glow');
     moving((t,part)=>{
-     for(let j=0;j<10;j++){
-      const a=t*2.4+tau*j/10;
-      part(steel,x,6+3*Math.cos(a),3*Math.sin(a),.72,4.7,1.12,a)
+     for(let j=0;j<9;j++){
+      const a=t*2.4+tau*j/9;
+      part(0x9eafba,x,6.8+2.7*Math.cos(a),2.7*Math.sin(a),.74,3.96,1.01,a,.35)
      }
     });break;
    case 3:
     for(const z of [-3,3])box(0,14,z,45,.7,.7,orange);
     moving((t,part)=>{
-     const a=15*Math.sin(t*.57+i);
-     part(orange,a,13,0,5,2,7);part(iron,a,11,0,.23,3,.23);part(orange,a,9.5,0,1.6,.63,.52)
+     const a=15*Math.sin(t*.57+i),drop=2.7+.84*Math.sin(.92*t+i)-Math.max(0,-a*Math.sin(r.bank))*.65;
+     part(orange,a,13,0,5,2,7);
+     for(let dx=-.48;dx<=.48;dx+=.96)part(iron,a+dx,12-drop*.5,0,.085,drop,.085,0,0,'rod');
+     part(orange,a,12-drop,0,1.52,.69,.8);
+     part(0xcdd2d5,a,11-drop,0,1.53,1.53,1.53,0,2.14,'hook')
     });break;
    case 4:
     box(x,2,0,7,1,23,iron);
+    for(const dx of [-3.2,3.2])box(x+dx,2.72,0,.26,.41,23,orange);
     moving((t,part)=>{
-     for(let j=0;j<14;j++)part(j%4?steel:orange,x,2.6,((j*1.6+t*4)%22.4)-11.2,6,.36,1.38)
+     for(let j=0;j<14;j++){
+      const z=((j*1.6+t*4)%22.4)-11.2;
+      part(j%4?steel:orange,x,2.6,z,6,.36,1.38);
+      if(j%5===0){
+       part(iron,x,3.87,z,3.4,2.25,3.3);
+       part(0xff5510,x,3.87,z,3.47,1.42,3.37,0,0,'light');
+       for(let dz=-1.28;dz<=1.28;dz+=2.56)part(steel,x,3.87,z+dz,3.57,2.37,.24)
+      }
+     }
     })
   }
  }
@@ -429,5 +509,5 @@ export function specialCircuit({scene,space,frame,length,inst,rnd,dome,clock}){
   fragmentShader:`varying float alpha;void main(){gl_FragColor=vec4(1.,.85,.72,alpha*(1.-smoothstep(.02,.5,length(gl_PointCoord-.5))));}`
  }));
  scene.add(steam);
- return animate(scene,motions,540)
+ return animate(scene,motions,540,true)
 }

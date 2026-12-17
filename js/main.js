@@ -1,14 +1,18 @@
-import {supply} from './nitro.js?v=11';
+// Reuse loaded circuits, model buffers, particle pools and fixed-step scratch space.
+// Sample packed road frames, cull spatial batches and draw merged rival shells.
+// One snapped sun shadow, half-size bloom and frame-time-driven resolution scaling.
+import {clearAssets} from './resources.js?v=15';
+import {supply} from './nitro.js?v=15';
 import * as T from 'three';
 import {data,save,difficulties,racePayout} from './storage.js';
-import {buildTrack,names,dispose} from './environments.js?v=13';
-import {minimap} from './minimap.js?v=6';
-import {showroom} from './garage.js?v=13';
-import {car,pose,drive,bump,startTiming,trackLap,standings} from './vehicles.js?v=13';
-import {pipeline,reflections} from './shaders.js?v=13';
-import {effects,atmosphere} from './effects.js?v=13';
-import {controls,tilt} from './controls.js?v=8';
-import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js';
+import {buildTrack,names,dispose,roadFrame} from './environments.js?v=15';
+import {minimap} from './minimap.js?v=15';
+import {showroom} from './garage.js?v=15';
+import {car,pose,drive,bump,startTiming,trackLap,standings,positionOf} from './vehicles.js?v=15';
+import {pipeline,reflections} from './shaders.js?v=15';
+import {effects,atmosphere} from './effects.js?v=15';
+import {controls,tilt} from './controls.js?v=15';
+import {unlock,tone,volume,sound,soundtrack,pickup,impact,level} from './audio.js?v=15';
 
 const $=id=>document.getElementById(id),main=document.querySelector('main'),summary=$('summary');
 const icon=path=>'<svg stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';
@@ -16,9 +20,10 @@ $('settings').innerHTML=icon('<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.7
 $('garageBtn').innerHTML=icon('<path d="M2 21V8l10-5 10 5v13H2Zm4 0V11h12v10M6 15h12M6 18h12"/>')+'Garage';
 $('adjust').insertAdjacentHTML('afterbegin',$('settings').innerHTML);
 const symbol=name=>icon('<use href="#ic-'+name+'"/>');
+const stillRacing=c=>!c.finished&&!c.out;
 const totalLaps=3,grid=[0,3,2,1,4,7,1,2,0,3,6,5];
 let weather;
-const ordinal=n=>n+(['th','st','nd','rd'][n]||'th');
+const suffix=['th','st','nd','rd'],ordinal=n=>n+(suffix[n]||'th');
 let drawMap,finalUntil=0;
 const mountain=icon('<path d="M1 19 9 5l5 9 3-5 6 10H1Zm5-9 3 2 2-3"/>');
 const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,powerPreference:'high-performance'});
@@ -27,11 +32,18 @@ renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
 const camera=new T.PerspectiveCamera(50,1,.075,1550),V=T.Vector3;
 let state='Menu',world,fx,cars=[],player,time=0,elapsed=0,count=0,checkpoint=1,earned=0,trackCoins=0,drifting=0,place=1,post,warp=0;
 let quality,ratio,avg=1/60,adjustAt=0,previous=0;
-const cap=()=>Math.min(devicePixelRatio,[1,1.45,1.75][quality]);
+const cap=()=>Math.min(window.devicePixelRatio||1,quality===0?1:1.5);
+let actors,loadedTrack=-1,loadedShader=-1,stable=0;
+const size=new T.Vector2(),roadHit=roadFrame(),hitPoint=new V(),active=[],field=[];
+const cameraMatrix=new T.Matrix4(),frustum=new T.Frustum(),bounds=new T.Sphere(new V(),4.5);
+addEventListener('pagehide',event=>{if(!event.persisted)clearAssets()});
 function resize(){
  const {clientWidth:w,clientHeight:h}=$('world');
  if(!w||!h)return;
- camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);post?.resize(w,h,ratio);
+ camera.aspect=w/h;camera.updateProjectionMatrix();renderer.getSize(size);
+ if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
+ if(size.x!==w||size.y!==h)renderer.setSize(w,h,false);
+ post?.resize(w,h,ratio);
  if(post&&(state==='Paused'||state==='Results'))view(0)
 }
 addEventListener('resize',resize);
@@ -39,30 +51,39 @@ function load(race=false,preserve=false){
  // Recreate GPU resources while retaining the current race and wallet.
  const delays=preserve?world?.supply?.cells.map(cell=>cell.delay):null;
  const previousCars=preserve?cars:[],taken=preserve?fx?.coins.map(c=>c.taken):null;
- post?.dispose();post=null;
-
- if(world){dispose(world.scene);renderer.renderLists.dispose()}
- quality=data.quality;ratio=cap();avg=1/60;adjustAt=time+1;resize();
- world=buildTrack(data.track,quality,data.shader);fx=null;cars=[];
- reflections(renderer,world.scene,world.lighting);
- weather=atmosphere(world,quality);
+ // On restart only the actors, pickup and particle state need replacing.
+ const rebuild=loadedTrack!==data.track||quality!==data.quality||loadedShader!==data.shader;
+ if(rebuild){
+  post?.dispose();post=null;
+  if(world)dispose(world.scene);
+  quality=data.quality;loadedTrack=data.track;loadedShader=data.shader;
+  ratio=cap();avg=1/60;resize();
+  world=buildTrack(data.track,quality,data.shader);
+  reflections(renderer,world.scene,world.lighting);
+  weather=atmosphere(world,quality);
+  post=pipeline(renderer,world.scene,camera,data.shader)
+ }else dispose(actors);
+ renderer.renderLists.dispose();
+ actors=new T.Group();actors.userData.eye=world.scene.userData.eye;world.scene.add(actors);
+ fx=null;world.supply=null;cars=[];active.length=field.length=0;
+ adjustAt=time+1;stable=0;
  for(let i=0;i<(race?grid.length:1);i++){
   const c=car(i?grid[i]:data.body,i,world.night&&!i,data.shader);
   if(!race)c.x=0;else if(!previousCars[i])startTiming(c,world.length,data.difficulty);
   if(previousCars[i]){
-   const {root,shell,wheels,...motion}=previousCars[i];
+   const {root,shell,wheels,repaint,...motion}=previousCars[i];
    Object.assign(c,motion);c.root.visible=root.visible
   }
-  cars.push(c);world.scene.add(c.root);pose(c,world)
+  cars.push(c);actors.add(c.root);pose(c,world)
  }
  player=cars[0];
  drawMap=race?minimap($('minimap'),world.samples):null;
  if(race){
-  fx=effects(world,quality);world.supply=supply(world);
+  const dynamic={...world,scene:actors};
+  fx=effects(dynamic,quality);world.supply=supply(dynamic);
   if(delays)world.supply.cells.forEach((cell,i)=>cell.delay=delays[i])
  }
  if(taken)fx.coins.forEach((coin,i)=>coin.taken=taken[i]);
- post=pipeline(renderer,world.scene,camera,data.shader)
 }
 function screenState(next){
  state=next;input.clear();
@@ -88,7 +109,7 @@ async function start(){
  if(data.scheme===2&&!await tilt()){data.scheme=0;$('scheme').selectedIndex=0;save()}
  unlock();load(true);
  elapsed=earned=trackCoins=drifting=warp=finalUntil=0;checkpoint=1;count=3;place=cars.length;screenState('Racing');
- hud();$('message').textContent='3'
+ $('field').textContent=cars.length;hud();$('message').textContent='3'
 }
 function showSummary(title,description){
  const paused=state==='Paused';
@@ -145,7 +166,7 @@ function finish(){
 
  // Finish slower rivals only after banking the player's locked result.
  let clock=player.finishTime;
- while(clock-player.finishTime<600&&cars.some(c=>!c.finished&&!c.out)){
+ while(clock-player.finishTime<600&&cars.some(stillRacing)){
   step(1/90,clock,true);clock+=1/90
  }
  showSummary(ordinal(place)+' place',
@@ -180,7 +201,7 @@ $('back').onclick=()=>{
  studio.dispose();studio=null;
  dispose(player.root);
  player=cars[0]=car(data.body,0,world.night,data.shader);
- player.x=0;world.scene.add(player.root);pose(player,world);
+ player.x=0;actors.add(player.root);pose(player,world);
  screenState('Menu')
 };
 $('settings').onclick=$('adjust').onclick=()=>$('prefs').showModal();
@@ -212,24 +233,31 @@ function burst(point,c,color){
  fx.burst(point,c,color);
  if(c===player)pickup()
 }
-function step(dt,clock,simulating=false){
+function step(dt,clock,simulating=false,renderPose=true){
  const keys=simulating?null:input.read();
- const active=cars.filter(c=>!c.finished&&(!c.out||c===player));
+ let n=0;
+ for(const c of cars)if(!c.finished&&(!c.out||c===player))active[n++]=c;
+ active.length=n;
  for(const c of active){
   c.previous=c.s;
   const wall=drive(c,keys,cars,world,data.difficulty,dt);
-  if(!simulating&&wall)scrape(c,world.frame(c.s).at(c.x+wall*1.14,.5))
+  if(!simulating&&wall)scrape(c,world.frame(c.s,roadHit).at(c.x+wall*1.14,.5,hitPoint))
  }
  for(let pass=0;pass<3;pass++)for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++){
   const a=active[i],b=active[j];
   if(a.out||b.out)continue;
   const impulse=bump(a,b,world.length);
-  if(!simulating&&impulse>5)scrape(a,world.frame(a.s).at((a.x+b.x)/2,.51))
+  if(!simulating&&impulse>5)scrape(a,world.frame(a.s,roadHit).at((a.x+b.x)/2,.51,hitPoint))
+ }
+ // A bumper impact can shift a car longitudinally onto a narrower shoulder.
+ for(const c of active){
+  c.edge=world.widthAt(c.s)-(c.index?1.82:.92);
+  c.x=Math.max(-c.edge,Math.min(c.edge,c.x))
  }
  world.supply.collect(active,dt,simulating?null:burst);
  for(const c of active){
   const crossed=trackLap(c,c.previous,world.length,totalLaps,clock,dt);
-  if(!simulating)pose(c,world,dt);
+  if(!simulating)pose(c,world,dt,renderPose||c.finished);
   if(c.finished)c.root.visible=c===player;
   if(c===player&&crossed&&!c.finished){
    for(const coin of fx.coins)coin.taken=false;
@@ -238,9 +266,9 @@ function step(dt,clock,simulating=false){
  }
  // Final-lap knockouts lock a place. A knocked-out player can drive to the flag.
  if(data.mode&&checkpoint<cars.length){
-  const field=standings(cars.filter(c=>!c.out));
+  standings(cars,field);
   if(field[0].progress>=totalLaps-1+checkpoint/cars.length){
-   const last=field.at(-1);
+   const last=field[cars.length-checkpoint];
    last.out=true;last.elimination=checkpoint++;
    if(last!==player)last.root.visible=false;
    if(!simulating)tone(320,.19)
@@ -257,37 +285,43 @@ function race(dt){
  }
  const n=Math.ceil(dt*90)||1;
  for(let i=0;i<n&&!c.finished;i++){
-  step(dt/n,elapsed);elapsed+=dt/n
+  step(dt/n,elapsed,false,i===n-1);elapsed+=dt/n
  }
  if(c.finished)elapsed=c.finishTime;
  if(c.drift){drifting+=dt*8;earned+=Math.floor(drifting);drifting%=1}
  for(const o of cars)if(!o.out&&!o.finished&&o.root.position.distanceToSquared(c.root.position)<32400)fx.trail(o,dt,time,camera);
  const coins=fx.update(dt,time,c);if(coins){trackCoins+=coins;earned+=coins;pickup()}
- place=standings(cars).indexOf(c)+1;
- $('message').textContent=elapsed<.7?'GO':elapsed<finalUntil?'FINAL LAP':'';
+ place=positionOf(cars,c);
+ const message=elapsed<.7?'GO':elapsed<finalUntil?'FINAL LAP':'';
+ if($('message').textContent!==message)$('message').textContent=message;
  sound(c);
  if(c.finished)finish()
 }
-let lastSpeed,lastUnits;
+const clockText=$('stats').querySelector('time'),speedText=document.createTextNode(''),unitText=document.createElement('small');
+$('speed').append(speedText,unitText);
+let lastSpeed,lastUnits,lastRank,lastLap,lastCoins,lastFuel,lastBurn,lastTime=-1;
 function hud(){
- $('rank').textContent=ordinal(place);$('earned').textContent=earned;
- $('lap').textContent='LAP '+player.currentLap+' / '+totalLaps;
- $('stats').querySelector('time').textContent=format(elapsed);
- const speed=Math.round(player.v*(data.units?2.237:3.6));
- if(speed!==lastSpeed||data.units!==lastUnits){
-  $('speed').innerHTML=speed+' <small>'+(data.units?'MPH':'KM/H')+'</small>';
-  lastSpeed=speed;lastUnits=data.units
+ if(lastRank!==place){lastRank=place;$('rank').textContent=ordinal(place)}
+ if(lastCoins!==earned){lastCoins=earned;$('earned').textContent=earned}
+ if(lastLap!==player.currentLap){lastLap=player.currentLap;$('lap').textContent='LAP '+lastLap+' / '+totalLaps}
+ if(elapsed<lastTime||elapsed-lastTime>=.032||player.finished){
+  lastTime=elapsed;clockText.textContent=format(elapsed)
  }
- $('field').textContent=cars.length;$('fuel').value=player.fuel;
+ const speed=Math.round(player.v*(data.units?2.237:3.6));
+ if(speed!==lastSpeed){lastSpeed=speed;speedText.data=speed+' '}
+ if(data.units!==lastUnits){lastUnits=data.units;unitText.textContent=data.units?'MPH':'KM/H'}
  $('distance').value=player.progress/totalLaps;
- $('reserve').textContent=Math.round(player.fuel)+'%';
- const burning=player.burning;
- $('bars').classList.toggle('active',burning);
- $('nitroToggle').setAttribute('aria-pressed',String(burning));
- $('pedals').style.setProperty('--charge',player.fuel+'%')
+ const fuel=Math.round(player.fuel);
+ if(lastFuel!==fuel){
+  lastFuel=fuel;$('fuel').value=player.fuel;$('reserve').textContent=fuel+'%';
+  $('pedals').style.setProperty('--charge',fuel+'%')
+ }
+ if(lastBurn!==player.burning){
+  lastBurn=player.burning;$('bars').classList.toggle('active',lastBurn);
+  $('nitroToggle').setAttribute('aria-pressed',String(lastBurn))
+ }
 }
-const offset=new V(),shift=new V(),target=new V();
-let cameraRow,lookRow;
+const offset=new V(),shift=new V(),target=new V(),cameraRow=roadFrame(),lookRow=roadFrame();
 function view(dt){
 
  const c=player,portrait=camera.aspect<=1;
@@ -302,19 +336,22 @@ function view(dt){
   camera.lookAt(c.root.localToWorld(target));camera.fov=portrait?48:39
  }else{
   const hood=data.camera===1,far=data.camera===2;
-  const r=cameraRow=world.frame(c.s,cameraRow),eye=r.at(c.x,(hood?1.48:far?5.2:3.35)+c.air*(hood?1:.36),offset).addScaledVector(r.f,hood?.54:far?-11:-8.1);
+  const r=world.frame(c.s,cameraRow),eye=r.at(c.x,(hood?1.48:far?5.2:3.35)+c.air*(hood?1:.36),offset).addScaledVector(r.f,hood?.54:far?-11:-8.1);
   camera.position.copy(eye);
-  lookRow=world.frame(c.s+10,lookRow);camera.lookAt(lookRow.at(c.x*.86,hood?1.25:.24,target));
+  world.frame(c.s+10,lookRow);camera.lookAt(lookRow.at(c.x*.86,hood?1.25:.24,target));
   warp=T.MathUtils.damp(warp,c.turbo?1:0,9,dt);
   camera.fov=57+Math.min(21,c.v*.283)+warp*7
  }
+ camera.updateProjectionMatrix();camera.updateMatrixWorld();
+ frustum.setFromProjectionMatrix(cameraMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
  for(const racer of cars){
+  bounds.center.copy(racer.root.position);
   const distance=racer.root.position.distanceToSquared(camera.position);
   // Retain the complete car until its silhouette is fully obscured by fog.
-  racer.root.visible=racer===player||(!racer.out&&!racer.finished&&distance<world.visibilitySq);
+  racer.root.visible=racer===player||(!racer.out&&!racer.finished&&distance<world.visibilitySq&&frustum.intersectsSphere(bounds));
   if(racer.root.visible)racer.root.userData.roll()
  }
- camera.updateProjectionMatrix();world.scene.userData.height=renderer.domElement.height;world.update(camera.position,dt);
+ world.scene.userData.height=renderer.domElement.height;world.update(camera.position,dt,c.root.position,frustum);
  weather(camera,time,state==='Racing'?c.v:0,world.sheltered(c.s));
  world.supply?.draw(time,camera.position);
  post.render(c.turbo?warp:0,dt);
@@ -328,11 +365,13 @@ function loop(now){
  if(state==='Paused'||state==='Results')return;
  time+=real;
  if(state==='Racing'){race(real);hud()}
- avg+=(real-avg)*.045;
- if(time>adjustAt){
-  adjustAt=time+2;
-  const next=T.MathUtils.clamp(ratio+(avg>.018?-.15:avg<.0175?.075:0),.7,cap());
-  if(next!==ratio){ratio=next;resize()}
+ avg+=(real-avg)*.055;
+ stable=avg<.014?stable+real:0;
+ if(time>=adjustAt&&state!=='Garage'){
+  const step=avg>.019?-.1:stable>=1.5?.05:0;
+  const next=T.MathUtils.clamp(step?Math.round((ratio+step)*100)/100:ratio,.85,cap());
+  if(next!==ratio){ratio=next;resize();stable=0}
+  adjustAt=time+(step<0?.85:1.5)
  }
  view(real)
 }

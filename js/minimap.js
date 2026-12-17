@@ -34,6 +34,15 @@ export function minimap(canvas,points){
    g.fillRect((i-.5)*unit,j*unit,unit+.2,unit+.2)
   }
  }
+ const placed=new Float32Array(24),markers=[];
+ function overlaps(x,y,count,size){
+  const gap=2*size+1;
+  for(let i=0;i<count;i+=2){
+   const dx=x-placed[i],dy=y-placed[i+1];
+   if(dx*dx+dy*dy<gap*gap)return true
+  }
+  return false
+ }
  function circle(x,y,r,color,border){
   ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
   if(border){ctx.strokeStyle=border;ctx.lineWidth=1.45;ctx.stroke()}
@@ -45,21 +54,23 @@ export function minimap(canvas,points){
   ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
   ctx.clearRect(0,0,w,h);ctx.drawImage(base,0,0,w,h);
   const size=Math.max(2.7,w*.022),player=cars[0];
-  const [x,y]=project(player.root.position);
-  const placed=[[x,y]];
-  for(const c of cars.slice(1)){
+  const ox=w/2-(x0+dx/2)*scale,oy=h/2-(z0+dz/2)*scale;
+  const x=ox+player.root.position.x*scale,y=oy+player.root.position.z*scale;
+  placed[0]=x;placed[1]=y;let count=2;
+  for(let j=1;j<cars.length;j++){
+   const c=cars[j];
    if(c.out)continue;
-   const [px,py]=project(c.root.position);
+   const px=ox+c.root.position.x*scale,py=oy+c.root.position.z*scale;
    let ax=px,ay=py;
    // Fan out only overlapping dots, retaining their link to the projected car.
-   for(let i=1;i<=168&&placed.some(([u,v])=>Math.hypot(ax-u,ay-v)<2*size+1);i++){
+   for(let i=1;i<=168&&overlaps(ax,ay,count,size);i++){
     const r=Math.sqrt(i)*size*.99;
     ax=Math.max(size+1,Math.min(w-size-1,px+r*Math.cos(i*2.4)));
     ay=Math.max(size+1,Math.min(h-size-1,py+r*Math.sin(i*2.4)))
    }
-   placed.push([ax,ay]);
+   placed[count++]=ax;placed[count++]=ay;
    ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(ax,ay);ctx.lineWidth=1;ctx.strokeStyle='#fff8';ctx.stroke();
-   circle(ax,ay,size,'#'+c.color.toString(16).padStart(6,'0'),c.finished?'#fff':'#08111b')
+   circle(ax,ay,size,markers[j]??=('#'+c.color.toString(16).padStart(6,'0')),c.finished?'#fff':'#08111b')
   }
   const m=player.root.matrixWorld.elements;
   ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(m[10],m[8])+Math.PI/2);

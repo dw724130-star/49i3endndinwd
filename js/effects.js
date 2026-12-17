@@ -1,12 +1,13 @@
+import {canvasMap,upload,stream} from './resources.js?v=15';
 import * as T from 'three';
 const V=T.Vector3,R=Math.random;
 function falloff(ring=false){
- const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
- const ctx=canvas.getContext('2d'),g=ctx.createRadialGradient(64,64,0,64,64,64);
+ return canvasMap(ring?'halo':'mist',128,128,ctx=>{
+ const g=ctx.createRadialGradient(64,64,0,64,64,64);
  const stops=ring?[[0,.1],[.47,.32],[.52,1],[.59,.32],[1,0]]:[[0,1],[.39,.92],[.62,.48],[.84,.09],[1,0]];
  for(const [r,a] of stops)g.addColorStop(r,'rgba(255,255,255,'+a+')');
  ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
- return new T.CanvasTexture(canvas)
+ })
 }
 function lightPlane(map){
  return new T.MeshBasicMaterial({map,transparent:true,blending:T.AdditiveBlending,depthWrite:false,toneMapped:false})
@@ -92,9 +93,9 @@ export function atmosphere({scene,wet,night,lighting,space,factory},q){
 }
 // Two connected strips per car, with a bounded ring of quads and GPU age fade.
 function skidTrails(scene,frame,capacity){
- const geometry=new T.BufferGeometry(),clock={value:0},history=new WeakMap();
- const points=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.DynamicDrawUsage);
- const born=new T.BufferAttribute(new Float32Array(capacity*4),1).setUsage(T.DynamicDrawUsage);
+ const geometry=new T.BufferGeometry(),clock={value:0},history=Array.from({length:12},()=>({edges:Array.from({length:4},()=>new V()),time:-Infinity,s:0}));
+ const points=stream(new T.BufferAttribute(new Float32Array(capacity*12),3));
+ const born=stream(new T.BufferAttribute(new Float32Array(capacity*4),1));
  const indices=[];
  for(let i=0;i<capacity*4;i+=4)indices.push(i,i+1,i+2,i+2,i+1,i+3);
  geometry.setIndex(indices);geometry.setAttribute('position',points);geometry.setAttribute('birth',born);
@@ -110,18 +111,25 @@ function skidTrails(scene,frame,capacity){
  }));
  mesh.frustumCulled=false;mesh.renderOrder=-1;scene.add(mesh);
  const r=frame(0),point=new V(),axis=new V();
- let slot=0;
- return (c,time,active)=>{
+ let slot=0,written=0,from=0,pending=0;
+ geometry.setDrawRange(0,0);
+ function flush(){
+  if(!pending)return;
+  const wrap=from+pending>capacity;
+  upload(points,4*(wrap?capacity:pending),wrap?0:from*4);
+  upload(born,4*(wrap?capacity:pending),wrap?0:from*4);
+  geometry.setDrawRange(0,6*written);pending=0
+ }
+
+ function mark(c,time,active){
   clock.value=time;
-  let last=history.get(c);
-  if(!active){if(last)last.time=-Infinity;return}
-  if(!last){
-   last={edges:Array.from({length:4},()=>new V()),time:-Infinity,s:0};history.set(c,last)
-  }
+  const last=history[c.index];
+  if(!active){last.time=-Infinity;return}
   const join=time-last.time<.16&&Math.abs(c.s-last.s)<11;
   if(join&&Math.abs(c.s-last.s)<.5)return;
   frame(c.s-1.46,r);
   const rear=c.x-1.46*axis.set(0,0,1).applyQuaternion(c.root.quaternion).dot(r.side);
+  if(join&&!pending)from=slot;
   for(let i=0;i<4;i++){
    const x=rear+(i<2?-.94:.94)+(i%2?.125:-.125);
    r.at(x,.024,point);
@@ -134,17 +142,18 @@ function skidTrails(scene,frame,capacity){
    last.edges[i].copy(point)
   }
   last.s=c.s;last.time=time;
-  if(join)points.needsUpdate=born.needsUpdate=true
+  if(join){pending+=2;written=Math.min(capacity,written+2)}
  }
+ return {mark,flush}
 }
 export function effects({scene,frame,length,wet,sheltered},q){
  const count=[240,510,960][q],coins=[];
- const pool=Array.from({length:count},()=>({p:new V(),v:new V(),life:0}));
+ const pool=Array.from({length:count},()=>({p:new V(),v:new V(),life:0,color:new T.Color()}));
  const scratch=new V(),up=new V(0,1,0),direction=new V(),tint=new T.Color();
- const dummy=new T.Object3D(),zero=new T.Matrix4().makeScale(0,0,0);
+ const dummy=new T.Object3D();
  function batch(g,m,n){
   const b=new T.InstancedMesh(g,m,n);b.frustumCulled=false;
-  for(let i=0;i<n;i++)b.setMatrixAt(i,zero);scene.add(b);return b
+  b.count=0;stream(b.instanceMatrix);scene.add(b);return b
  }
  const dust=batch(new T.IcosahedronGeometry(.5),new T.MeshBasicMaterial({transparent:true,opacity:.8,depthWrite:false}),count);
  const skid=skidTrails(scene,frame,[960,1600,2400][q]);
@@ -172,16 +181,16 @@ export function effects({scene,frame,length,wet,sheltered},q){
   const item=pool[cursor];
   item.p.copy(p);item.v.set(R()-.5,R(),R()-.5).multiplyScalar(speed);
   item.life=item.max=life;item.size=size;item.gravity=gravity;
-  dust.setColorAt(cursor,tint.set(color));dust.instanceColor.needsUpdate=true;
+  item.color.copy(color);
   const particle=pool[cursor];cursor=(cursor+1)%count;return particle
  }
  function sparks(p){
-  for(let i=0;i<20;i++)spawn(p,new T.Color(5,1.6,.17),.045+R()*.105,.16+R()*.32,6,16)
+  for(let i=0;i<20;i++)spawn(p,hot,.045+R()*.105,.16+R()*.32,6,16)
  }
  // Tire mist and smoke use one soft billboard pool, independent of pickup sparks.
  const vaporCount=[112,210,340][q],vapor=batch(new T.PlaneGeometry(1,1),
   new T.MeshBasicMaterial({map:falloff(),transparent:true,depthWrite:false}),vaporCount);
- const opacity=new T.InstancedBufferAttribute(new Float32Array(vaporCount),1).setUsage(T.DynamicDrawUsage);
+ const opacity=stream(new T.InstancedBufferAttribute(new Float32Array(vaporCount),1));
  vapor.geometry.setAttribute('fade',opacity);
  vapor.material.onBeforeCompile=shader=>{
   shader.vertexShader='attribute float fade;varying float alphaFade;\n'+shader.vertexShader.replace('#include <begin_vertex>',
@@ -194,17 +203,21 @@ export function effects({scene,frame,length,wet,sheltered},q){
  const flame=batch(new T.ConeGeometry(1,1,8).rotateX(-Math.PI/2),new T.MeshBasicMaterial({
   transparent:true,depthWrite:false,blending:T.AdditiveBlending}),96);
  const hot=new T.Color(5,1.6,.21),blue=new T.Color(.19,1.6,4),core=new T.Color(4,3,1);
+ const coinGlow=new T.Color(5,2.45,.19),flash=new T.Color();
  const gears=[0,14,27,41,56,72,91,121];
  let nozzle=0,tail=0;
  const facing=new V(),aim=new V(),viewRotation=new T.Quaternion();
  for(const b of [vapor,dust,flame]){
-  b.setColorAt(0,tint);b.instanceMatrix.setUsage(T.DynamicDrawUsage);b.instanceColor.setUsage(T.DynamicDrawUsage)
+  b.setColorAt(0,tint);stream(b.instanceColor)
  }
  function puff(position,side,color,size,life,alpha){
   const p=plumes[tail];tail=(tail+1)%vaporCount;
   p.p.copy(position);p.life=p.max=life*(.8+.4*R());
   p.color=color;p.alpha=alpha;p.size=size;p.rise=.86+R();
   p.wind=side*(.3+.8*R());p.spin=R()*6.28
+ }
+ function local(c,x,y,z){
+  return scratch.set(x,y,z).applyQuaternion(c.root.quaternion).add(c.root.position)
  }
  function trail(c,dt,time,camera){
   if(!dt)return;
@@ -213,10 +226,11 @@ export function effects({scene,frame,length,wet,sheltered},q){
   const sliding=c.air<.04&&c.v>12&&(angle>.23||c.drift&&angle>.075);
   const braking=c.air<.04&&c.braking&&c.v>23;
   c.slideTime=sliding?(c.slideTime||0)+dt:0;
-  skid(c,time,sliding||braking);
+  skid.mark(c,time,sliding||braking);
   if(c.index&&aim.subVectors(c.root.position,camera.position).dot(camera.getWorldDirection(facing))< -3)return;
   viewRotation.copy(camera.quaternion);
-  const local=(x,y,z)=>scratch.set(x,y,z).applyQuaternion(c.root.quaternion).add(c.root.position);
+  const densityScale=c.index?1-T.MathUtils.smoothstep(dist,32*32,112*112):1;
+  direction.set(0,0,1).applyQuaternion(c.root.quaternion);
   c.gear??=0;c.pop=Math.max(0,(c.pop||0)-dt);
   if(c.mini>0&&!c.wasMini||c.burning&&!c.wasBurning)c.pop=.19;
   c.wasMini=c.mini>0;c.wasBurning=c.burning;
@@ -224,41 +238,44 @@ export function effects({scene,frame,length,wet,sheltered},q){
   if(c.gear>0&&c.v<gears[c.gear]-2)c.gear--;
   const spray=wet&&c.v>24&&!sheltered(c.s);
   const gravel=Math.abs(c.x)>c.edge-.14&&c.v>5;
-  for(const side of [-1,1]){
+  for(let side=-1;side<=1;side+=2){
    if(c.turbo||c.pop>0){
     const length=(c.pop>0&&c.turbo?1.52:c.turbo?.86:.38)*(.7+R()*.52);
-    for(const k of [-1,1])for(let layer=0;layer<2;layer++){
+    for(let k=-1;k<=1;k+=2)for(let layer=0;layer<2;layer++){
      const extent=layer?length*.54:length,radius=layer?.046:.082;
-     dummy.position.copy(local(side*(c.exhaust+k*.091),.372+c.lift,-2.46-extent*.5));
+     dummy.position.copy(local(c,side*(c.exhaust+k*.091),.372+c.lift,-2.46-extent*.5));
      dummy.quaternion.copy(c.root.quaternion);dummy.scale.set(radius,radius,extent);
      dummy.updateMatrix();flame.setMatrixAt(nozzle,dummy.matrix);
      flame.setColorAt(nozzle++,layer?core:c.turbo?blue:hot)
     }
    }
-   if(c.air<.04&&(spray||sliding||gravel||braking)&&dist<105*105&&(!c.index||dist<45*45||R()<.27)){
+   if(c.air<.04&&(spray||sliding||gravel||braking)&&(densityScale===1||R()<densityScale)){
     const thick=sliding||braking,density=thick?2:1;
     for(let j=0;j<density;j++){
-     puff(local(side*.95,.17,-1.56-j*c.v*dt/density),side,
+     puff(local(c,side*.95,.17,-1.56-j*c.v*dt/density),side,
       thick?0xd6d8de:spray?0xb8d7df:0xb87648,thick?2.35:1.16,thick?.96:.42,thick?.56:.24)
     }
    }
    if(sliding&&c.slideTime>.18&&dist<75*75){
     const rate=Math.min(1,angle*3+.2)*Math.min(1,c.slideTime);
-    for(let j=R();j<dt*105*rate;j++){
-     const spark=spawn(local(side*.94,.22,-1.57),R()<.5?hot:core,.048+R()*.096,.19+R()*.26,4,14);
-     spark.v.addScaledVector(c.root.getWorldDirection(direction),-7-R()*6)
+    for(let j=R();j<dt*105*rate*densityScale;j++){
+     const spark=spawn(local(c,side*.94,.22,-1.57),R()<.5?hot:core,.048+R()*.096,.19+R()*.26,4,14);
+     spark.v.addScaledVector(direction,-7-R()*6)
     }
    }
-   if(c.pop>0||c.burning&&R()<.37){
-    const p=local(side*c.exhaust,.39+c.lift,-2.7);
+   if((c.pop>0||c.burning&&R()<.37)&&(densityScale===1||R()<densityScale)){
+    const p=local(c,side*c.exhaust,.39+c.lift,-2.7);
     puff(p,side,0xffc189,.94,.47,.34);
-    spawn(p,hot,.085,.26,3,8).v.addScaledVector(c.root.getWorldDirection(direction),-10)
+    spawn(p,hot,.085,.26,3,8).v.addScaledVector(direction,-10)
    }
   }
  }
+ function commit(mesh,n){
+  mesh.count=n;upload(mesh.instanceMatrix,n);
+  if(mesh.instanceColor)upload(mesh.instanceColor,n)
+ }
  function particles(dt){
-  flame.count=nozzle;
-  if(nozzle){flame.instanceMatrix.needsUpdate=flame.instanceColor.needsUpdate=true;nozzle=0}
+  commit(flame,nozzle);nozzle=0;skid.flush();
   let n=0;
   for(const p of plumes){
    if(p.life<=0||(p.life-=dt)<=0)continue;
@@ -269,49 +286,49 @@ export function effects({scene,frame,length,wet,sheltered},q){
    opacity.setX(n,p.alpha*(1-T.MathUtils.smoothstep(age,.04,1)));
    vapor.setMatrixAt(n,dummy.matrix);vapor.setColorAt(n++,tint.setHex(p.color))
   }
-  opacity.needsUpdate=true;
-  vapor.count=n;
-  if(n)vapor.instanceMatrix.needsUpdate=vapor.instanceColor.needsUpdate=true
+  upload(opacity,n);commit(vapor,n)
  }
  function update(dt,t,c){
   particles(dt);let gained=0;
-  coins.forEach((coin,i)=>{
+  let visible=0;
+  direction.set(0,0,1).applyQuaternion(c.root.quaternion);
+  for(let i=0;i<coins.length;i++){
+   const coin=coins[i];
    const gap=coin.s-(c.s-c.completedLaps*length),lateral=Math.abs(coin.x-c.x);
-   if(coin.taken||gap>160||gap< -10){
-    for(const item of coinParts)item.setMatrixAt(i,zero);
-    return
-   }
+   if(coin.taken||gap>160||gap< -10)continue;
    const magnet=lateral<2.75&&gap<11&&gap>=-1;
    if(dt>0&&gap>=-Math.max(1.6,dt*c.v)&&gap<1.8&&lateral<2.75){
     gained+=5;coin.taken=true;
-    for(const item of coinParts)item.setMatrixAt(i,zero);
-    const p=c.root.localToWorld(new V(0,1.18,1.3));
+    const p=local(c,0,1.18,1.3);
     for(let j=0;j<21;j++){
-     const particle=spawn(p,new T.Color(5,2.45,.19),.05+R()*.14,.19+R()*.28,7,9);
-     particle.v.addScaledVector(c.root.getWorldDirection(direction),c.v*.64)
+     const particle=spawn(p,coinGlow,.05+R()*.14,.19+R()*.28,7,9);
+     particle.v.addScaledVector(direction,c.v*.64)
     }
-    return
+    continue
    }
    const pull=magnet?1-T.MathUtils.smoothstep(gap,1,11):0;
    dummy.position.copy(coin.p);dummy.position.y+=Math.sin(t*3.5+i)*.118;
-   if(pull)dummy.position.lerp(c.root.localToWorld(new V(0,1.18,1.3)),pull);
+   if(pull)dummy.position.lerp(local(c,0,1.18,1.3),pull);
    dummy.rotation.set(0,coin.yaw+t*2.55+i*.37,0);dummy.scale.setScalar(1-.48*pull);dummy.updateMatrix();
-   for(const item of pieces)item.setMatrixAt(i,dummy.matrix);
+   for(const item of pieces)item.setMatrixAt(visible,dummy.matrix);
    dummy.position.copy(coin.floor);dummy.quaternion.setFromUnitVectors(up,coin.up);
-   dummy.scale.setScalar((1-pull)*(1+.08*Math.sin(t*5+i)));dummy.updateMatrix();halo.setMatrixAt(i,dummy.matrix)
-  });
-  for(const item of coinParts)item.instanceMatrix.needsUpdate=true;
-  pool.forEach((a,i)=>{
-   if(a.life<=0)return;
-   if((a.life-=dt)<=0){dust.setMatrixAt(i,zero);return}
+   dummy.scale.setScalar((1-pull)*(1+.08*Math.sin(t*5+i)));dummy.updateMatrix();halo.setMatrixAt(visible++,dummy.matrix)
+  }
+  for(const item of coinParts)commit(item,visible);
+  let n=0;
+  for(let i=0;i<count;i++){
+   const a=pool[i];
+   if(a.life<=0||(a.life-=dt)<=0)continue;
    a.v.y-=dt*a.gravity;a.p.addScaledVector(a.v,dt);
-   dummy.position.copy(a.p);dummy.scale.setScalar(a.size*a.life/a.max);dummy.updateMatrix();dust.setMatrixAt(i,dummy.matrix)
-  });dust.instanceMatrix.needsUpdate=true;
+   dummy.position.copy(a.p);dummy.scale.setScalar(a.size*a.life/a.max);dummy.updateMatrix();
+   dust.setColorAt(n,a.color);dust.setMatrixAt(n++,dummy.matrix)
+  }
+  commit(dust,n);
   return gained
  }
  function burst(point,c,color){
   if(point.distanceToSquared(scene.userData.eye)>180*180)return;
-  const hot=new T.Color(color).multiplyScalar(4);
+  const hot=flash.set(color).multiplyScalar(4);
   for(let i=0;i<19;i++)spawn(point,hot,.07+R()*.12,.24+R()*.25,6,6)
  }
  return {trail,update,sparks,coins,burst}

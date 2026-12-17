@@ -14,13 +14,15 @@ export const lineup=[
  [0,'Compact GT','Sport',0,0xff550b,68,54,1.5,38],
  [4,'Street Coupe','Sport',275,0x20a5ff,73,60,1.6,47],
  [1,'Baja Rally','Rally',563,0x10b39b,78,67,1.8,56],
- [2,'V8 Interceptor','Muscle',1000,0xbc162f,83,73,1.9,68],
- [5,'Mid-Engine Spyder','Supercar',1188,0xffbd15,88,80,2,75],
- [3,'Apex GT-X','Supercar',1313,0x2266de,92,86,2.2,83],
- [6,'Chronos V12','Hypercar',2000,0x9639ff,96,93,2.3,91],
+ [2,'V8 Interceptor','Muscle',1000,0xbc162f,81,71,1.9,63],
+ [5,'Mid-Engine Spyder','Supercar',1188,0xffbd15,88,81,2.1,77],
+ [3,'Apex GT-X','Supercar',1313,0x2266de,91,85,2.2,82],
+ [6,'Chronos V12','Hypercar',2000,0x9639ff,97,96,2.4,96],
  [7,'Vortex Hyper','Hypercar',2875,0xf3f7ff,100,100,2.5,100]
 ].map(([id,name,category,price,color,speed,drift,nitro,strength],i)=>
- ({id,name,category,price,color,speed,drift,nitro,strength,tier:i+1,recommended:difficulties[recommended[i]]}));
+ ({id,name,category,price,color,speed,drift,nitro,strength,
+  maxSpeed:69+(speed-83)*.52,acceleration:24+(speed-83)*.25,grip:drift,
+  tier:i+1,recommended:difficulties[recommended[i]]}));
 export const specs=Object.fromEntries(lineup.map(model=>[model.id,model]));
 const key='ridge-rush-1';
 export const data={coins:0,owned:[],best:{},body:0,sensitivity:1,version:3,autoCenter:true,paints:{},shader:2,quality:1,scheme:0,camera:0,units:0,music:45,sfx:65,mute:false,difficulty:2,mode:0,track:0};
